@@ -21,18 +21,21 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import java.io.ByteArrayInputStream
 import java.io.Closeable
@@ -52,8 +55,21 @@ class MainActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private lateinit var emptyStateLayout: LinearLayout
     private lateinit var btnSelectVideo: LinearLayout
+    private lateinit var playerControlsBar: HorizontalScrollView
+    private lateinit var btnToggleLoop: LinearLayout
+    private lateinit var ivLoopIcon: ImageView
+    private lateinit var tvLoopLabel: TextView
+    private lateinit var btnToggleSoftwareMode: LinearLayout
+    private lateinit var ivCompatIcon: ImageView
+    private lateinit var tvCompatLabel: TextView
     private lateinit var btnChangeVideo: LinearLayout
     private lateinit var fullscreenContainer: FrameLayout
+
+    // Loop ativado por padrão e injetado no elemento <video> do MediaDocument
+    private var isLoopEnabled: Boolean = true
+
+    // Alterna renderização por software vs hardware no WebView (útil para vídeos 2K)
+    private var isSoftwareMode: Boolean = false
 
     // URI ativa compartilhada com a thread de background do shouldInterceptRequest
     @Volatile
@@ -87,6 +103,13 @@ class MainActivity : ComponentActivity() {
         webView = findViewById(R.id.webView)
         emptyStateLayout = findViewById(R.id.emptyStateLayout)
         btnSelectVideo = findViewById(R.id.btnSelectVideo)
+        playerControlsBar = findViewById(R.id.playerControlsBar)
+        btnToggleLoop = findViewById(R.id.btnToggleLoop)
+        ivLoopIcon = findViewById(R.id.ivLoopIcon)
+        tvLoopLabel = findViewById(R.id.tvLoopLabel)
+        btnToggleSoftwareMode = findViewById(R.id.btnToggleSoftwareMode)
+        ivCompatIcon = findViewById(R.id.ivCompatIcon)
+        tvCompatLabel = findViewById(R.id.tvCompatLabel)
         btnChangeVideo = findViewById(R.id.btnChangeVideo)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
 
@@ -96,9 +119,13 @@ class MainActivity : ComponentActivity() {
         setFullscreen(false)
         setupWindowInsets()
         configureWebView()
+        updateLoopButtonUi()
+        updateSoftwareModeUi()
 
         btnSelectVideo.setOnClickListener { openVideoPicker() }
         btnChangeVideo.setOnClickListener { openVideoPicker() }
+        btnToggleLoop.setOnClickListener { toggleLoop() }
+        btnToggleSoftwareMode.setOnClickListener { toggleSoftwareMode() }
 
         // Processa vídeo recebido diretamente ao abrir o app via ACTION_VIEW ou ACTION_SEND
         handleIncomingIntent(intent)
@@ -156,7 +183,9 @@ class MainActivity : ComponentActivity() {
         val baseEmptyBottom = emptyStateLayout.paddingBottom
         val baseEmptyLeft = emptyStateLayout.paddingLeft
         val baseEmptyRight = emptyStateLayout.paddingRight
-        val baseMargin = (16 * resources.displayMetrics.density).toInt()
+        val baseControlsTop = playerControlsBar.paddingTop
+        val baseControlsLeft = playerControlsBar.paddingLeft
+        val baseControlsRight = playerControlsBar.paddingRight
 
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.rootContainer)) { _, insets ->
             val bars = insets.getInsets(
@@ -168,11 +197,11 @@ class MainActivity : ComponentActivity() {
                 right = baseEmptyRight + bars.right,
                 bottom = baseEmptyBottom + bars.bottom
             )
-            btnChangeVideo.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-                topMargin = baseMargin + bars.top
-                rightMargin = baseMargin + bars.right
-                leftMargin = baseMargin + bars.left
-            }
+            playerControlsBar.updatePadding(
+                left = baseControlsLeft + bars.left,
+                top = baseControlsTop + bars.top,
+                right = baseControlsRight + bars.right
+            )
             insets
         }
     }
@@ -229,10 +258,84 @@ class MainActivity : ComponentActivity() {
         currentVideoUri = uri
         emptyStateLayout.visibility = View.GONE
         webView.visibility = View.VISIBLE
-        btnChangeVideo.visibility = View.VISIBLE
+        playerControlsBar.visibility = View.VISIBLE
 
         webView.stopLoading()
         webView.loadUrl(VIRTUAL_VIDEO_URL)
+    }
+
+    /**
+     * Alterna o estado de repetição automática (Loop) e injeta o comando via JavaScript
+     * no elemento <video> criado pelo MediaDocument do Chromium.
+     */
+    private fun toggleLoop() {
+        isLoopEnabled = !isLoopEnabled
+        updateLoopButtonUi()
+        applyLoopStateToVideo()
+
+        val messageRes = if (isLoopEnabled) R.string.toast_loop_enabled else R.string.toast_loop_disabled
+        Toast.makeText(this, messageRes, Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * Injeta JavaScript com escopo isolado (IIFE) para evitar erro de redeclaração
+     * de `const v` ao alternar o Loop repetidamente na mesma página.
+     */
+    private fun applyLoopStateToVideo() {
+        val script = "(() => { const v = document.querySelector('video'); if (v) { v.loop = $isLoopEnabled; } })();"
+        webView.evaluateJavascript(script, null)
+    }
+
+    /**
+     * Atualiza o visual do botão de Loop para refletir se está ativo ou desativado.
+     */
+    private fun updateLoopButtonUi() {
+        val accentColor = ContextCompat.getColor(
+            this,
+            if (isLoopEnabled) R.color.accent_cyan else R.color.text_primary
+        )
+        btnToggleLoop.setBackgroundResource(
+            if (isLoopEnabled) R.drawable.bg_control_pill_active else R.drawable.bg_floating_pill
+        )
+        btnToggleLoop.isSelected = isLoopEnabled
+        ivLoopIcon.setColorFilter(accentColor)
+        tvLoopLabel.setTextColor(accentColor)
+        tvLoopLabel.setText(if (isLoopEnabled) R.string.loop_on else R.string.loop_off)
+    }
+
+    /**
+     * Alterna o WebView entre LAYER_TYPE_SOFTWARE (compatibilidade para decodificação
+     * de vídeos 2K bloqueados pelo hardware) e LAYER_TYPE_HARDWARE.
+     */
+    private fun toggleSoftwareMode() {
+        isSoftwareMode = !isSoftwareMode
+        val layerType = if (isSoftwareMode) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_HARDWARE
+        webView.setLayerType(layerType, null)
+        webView.invalidate()
+        updateSoftwareModeUi()
+
+        val messageRes = if (isSoftwareMode) {
+            R.string.toast_software_enabled
+        } else {
+            R.string.toast_hardware_enabled
+        }
+        Toast.makeText(this, messageRes, Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * Atualiza o visual do botão Modo Compatibilidade (Software).
+     */
+    private fun updateSoftwareModeUi() {
+        val accentColor = ContextCompat.getColor(
+            this,
+            if (isSoftwareMode) R.color.accent_cyan else R.color.text_primary
+        )
+        btnToggleSoftwareMode.setBackgroundResource(
+            if (isSoftwareMode) R.drawable.bg_control_pill_active else R.drawable.bg_floating_pill
+        )
+        btnToggleSoftwareMode.isSelected = isSoftwareMode
+        ivCompatIcon.setColorFilter(accentColor)
+        tvCompatLabel.setTextColor(accentColor)
     }
 
     /**
@@ -276,6 +379,14 @@ class MainActivity : ComponentActivity() {
                 return emptyResponse(404, "Not Found")
             }
 
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                // Reaplica a configuração de Loop sempre que o MediaDocument termina de carregar
+                if (url == VIRTUAL_VIDEO_URL) {
+                    applyLoopStateToVideo()
+                }
+            }
+
             override fun onReceivedError(
                 view: WebView?,
                 request: WebResourceRequest?,
@@ -310,7 +421,7 @@ class MainActivity : ComponentActivity() {
                 backPressedCallback.isEnabled = true
 
                 webView.visibility = View.GONE
-                btnChangeVideo.visibility = View.GONE
+                playerControlsBar.visibility = View.GONE
                 fullscreenContainer.addView(
                     view,
                     FrameLayout.LayoutParams(
@@ -355,7 +466,7 @@ class MainActivity : ComponentActivity() {
 
         if (currentVideoUri != null) {
             webView.visibility = View.VISIBLE
-            btnChangeVideo.visibility = View.VISIBLE
+            playerControlsBar.visibility = View.VISIBLE
         }
         setFullscreen(false)
     }

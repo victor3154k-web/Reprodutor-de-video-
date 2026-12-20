@@ -4,7 +4,7 @@
     Camadas:
     1. WebView para renderizar o MediaDocument nativo do Chromium.
     2. Estado inicial elegante para seleção de vídeo local via Photo Picker.
-    3. Botão flutuante discreto para trocar de vídeo (oculto em tela cheia).
+    3. Barra flutuante superior com Loop, Modo Compatibilidade (Software) e Trocar vídeo.
     4. Container sobreposto para a View de vídeo em tela cheia (WebChromeClient).
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -120,43 +120,139 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Botão flutuante para trocar de vídeo enquanto o player está ativo -->
-    <LinearLayout
-        android:id="@+id/btnChangeVideo"
-        android:layout_width="wrap_content"
+    <!-- Barra flutuante superior com Loop, Compatibilidade (Software) e Trocar vídeo -->
+    <HorizontalScrollView
+        android:id="@+id/playerControlsBar"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="top|end"
-        android:layout_margin="16dp"
-        android:background="@drawable/bg_floating_pill"
-        android:clickable="true"
-        android:contentDescription="@string/cd_change_video"
-        android:focusable="true"
-        android:gravity="center"
-        android:minWidth="48dp"
-        android:minHeight="48dp"
-        android:orientation="horizontal"
+        android:layout_gravity="top"
+        android:clipToPadding="false"
         android:paddingStart="16dp"
-        android:paddingTop="10dp"
+        android:paddingTop="16dp"
         android:paddingEnd="16dp"
-        android:paddingBottom="10dp"
+        android:paddingBottom="8dp"
+        android:scrollbars="none"
         android:visibility="gone">
 
-        <ImageView
-            android:layout_width="18dp"
-            android:layout_height="18dp"
-            android:contentDescription="@null"
-            android:src="@drawable/ic_video_library"
-            android:tint="@color/text_primary" />
-
-        <TextView
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="@string/change_video"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <!-- Botão Loop (ativo por padrão) -->
+            <LinearLayout
+                android:id="@+id/btnToggleLoop"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_control_pill_active"
+                android:clickable="true"
+                android:contentDescription="@string/cd_toggle_loop"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="10dp">
+
+                <ImageView
+                    android:id="@+id/ivLoopIcon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_loop"
+                    android:tint="@color/accent_cyan" />
+
+                <TextView
+                    android:id="@+id/tvLoopLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="@string/loop_on"
+                    android:textColor="@color/accent_cyan"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Botão Modo Compatibilidade (Software vs Hardware) -->
+            <LinearLayout
+                android:id="@+id/btnToggleSoftwareMode"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_floating_pill"
+                android:clickable="true"
+                android:contentDescription="@string/cd_toggle_compat"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="10dp">
+
+                <ImageView
+                    android:id="@+id/ivCompatIcon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_compat_mode"
+                    android:tint="@color/text_primary" />
+
+                <TextView
+                    android:id="@+id/tvCompatLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="@string/compat_mode"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Botão para trocar de vídeo -->
+            <LinearLayout
+                android:id="@+id/btnChangeVideo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_floating_pill"
+                android:clickable="true"
+                android:contentDescription="@string/cd_change_video"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="10dp">
+
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_video_library"
+                    android:tint="@color/text_primary" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="@string/change_video"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+        </LinearLayout>
+    </HorizontalScrollView>
 
     <!-- Container usado pelo WebChromeClient.onShowCustomView em tela cheia -->
     <FrameLayout
