@@ -3,7 +3,6 @@ package com.example
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
-import android.content.res.AssetFileDescriptor
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -47,7 +46,6 @@ import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.Closeable
-import java.io.EOFException
 import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -652,10 +650,15 @@ internal class LocalHttpVideoServer(
     }
 
     private fun startAcceptLoop(socket: ServerSocket) {
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             while (isActive && running && !socket.isClosed) {
                 val client = try {
-                    socket.accept()
+                    socket.accept().apply {
+                        // Ativa baixa latência e buffer de envio de 256 KB imediatamente após aceitar
+                        tcpNoDelay = true
+                        sendBufferSize = STREAM_BUFFER_SIZE
+                        soTimeout = CLIENT_TIMEOUT_MS
+                    }
                 } catch (_: SocketException) {
                     break
                 } catch (e: IOException) {
@@ -663,8 +666,9 @@ internal class LocalHttpVideoServer(
                     break
                 }
 
-                // Cada requisição Range do Chrome é atendida em paralelo em Dispatchers.IO
-                launch {
+                // Cada requisição Range paralela do Chrome roda em sua própria coroutine de I/O
+                // sem bloquear o loop serverSocket.accept()
+                launch(Dispatchers.IO) {
                     handleClient(client)
                 }
             }
@@ -674,7 +678,6 @@ internal class LocalHttpVideoServer(
     private fun handleClient(client: Socket) {
         client.use { socket ->
             try {
-                socket.soTimeout = CLIENT_TIMEOUT_MS
                 val reader = BufferedReader(
                     InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII)
                 )
@@ -722,9 +725,14 @@ internal class LocalHttpVideoServer(
 
                 serveVideo(output, videoUri, method == "HEAD", headers["range"])
             } catch (_: SocketException) {
-                // Normal quando o Chrome cancela uma requisição Range ao avançar o vídeo
-            } catch (_: IOException) {
-                // Conexão encerrada pelo cliente
+                // Normal quando o Chrome cancela (Broken pipe / reset) uma requisição Range antiga ao fazer seek
+            } catch (e: IOException) {
+                val message = e.message.orEmpty()
+                if (!message.contains("Broken pipe", ignoreCase = true) &&
+                    !message.contains("Connection reset", ignoreCase = true)
+                ) {
+                    Log.d(TAG, "Conexão encerrada durante streaming local: $message")
+                }
             }
         }
     }
@@ -836,9 +844,8 @@ internal class LocalHttpVideoServer(
 
     private fun queryContentLength(uri: Uri): Long {
         runCatching {
-            contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
-                if (afd.length >= 0L) return afd.length
-                val statSize = afd.parcelFileDescriptor.statSize
+            contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                val statSize = pfd.statSize
                 if (statSize >= 0L) return statSize
             }
         }
@@ -855,54 +862,36 @@ internal class LocalHttpVideoServer(
         }.getOrDefault(-1L)
     }
 
-    private fun openStreamAt(uri: Uri, startOffset: Long, bytesToRead: Long): InputStream? {
-        var afd: AssetFileDescriptor? = null
-        try {
-            afd = contentResolver.openAssetFileDescriptor(uri, "r")
-            if (afd != null) {
-                val fileStream = FileInputStream(afd.fileDescriptor)
-                try {
-                    if (startOffset > 0L || afd.startOffset > 0L) {
-                        fileStream.channel.position(afd.startOffset + startOffset)
-                    }
-                    return BoundedRangeInputStream(fileStream, bytesToRead, afd)
-                } catch (_: IOException) {
-                    runCatching { fileStream.close() }
-                    runCatching { afd.close() }
-                    afd = null
-                }
-            }
-        } catch (_: IOException) {
-            runCatching { afd?.close() }
+    /**
+     * Abre o arquivo diretamente via ParcelFileDescriptor e posiciona o FileChannel
+     * no byte exato solicitado pelo cabeçalho Range (seek O(1) instantâneo, sem skip()).
+     */
+    private fun openStreamAt(uri: Uri, startByte: Long, bytesToRead: Long): InputStream? {
+        val pfd = try {
+            contentResolver.openFileDescriptor(uri, "r")
         } catch (e: SecurityException) {
             Log.e(TAG, "Sem permissão de leitura para $uri", e)
-            runCatching { afd?.close() }
-            return null
-        }
-
-        val inputStream = runCatching { contentResolver.openInputStream(uri) }.getOrNull()
-            ?: return null
-        return try {
-            if (startOffset > 0L) skipFully(inputStream, startOffset)
-            BoundedRangeInputStream(inputStream, bytesToRead)
-        } catch (_: IOException) {
-            runCatching { inputStream.close() }
             null
-        }
-    }
+        } catch (e: IOException) {
+            Log.w(TAG, "Falha ao abrir FileDescriptor para $uri", e)
+            null
+        } ?: return null
 
-    private fun skipFully(stream: InputStream, bytesToSkip: Long) {
-        var remaining = bytesToSkip
-        val discard = ByteArray(DEFAULT_BUFFER_SIZE)
-        while (remaining > 0L) {
-            val skipped = stream.skip(remaining)
-            if (skipped > 0L) {
-                remaining -= skipped
-            } else {
-                val read = stream.read(discard, 0, minOf(remaining, discard.size.toLong()).toInt())
-                if (read == -1) throw EOFException("Fim inesperado ao avançar para $bytesToSkip")
-                remaining -= read
+        val fileStream = FileInputStream(pfd.fileDescriptor)
+        return try {
+            if (startByte > 0L) {
+                fileStream.channel.position(startByte)
             }
+            BoundedRangeInputStream(
+                delegate = fileStream,
+                maxBytes = bytesToRead,
+                extraCloseable = pfd
+            )
+        } catch (e: IOException) {
+            Log.w(TAG, "Falha ao posicionar FileChannel no byte $startByte", e)
+            runCatching { fileStream.close() }
+            runCatching { pfd.close() }
+            null
         }
     }
 
@@ -911,7 +900,7 @@ internal class LocalHttpVideoServer(
         private const val LOOPBACK_HOST = "127.0.0.1"
         private const val VIDEO_PATH = "/video"
         private const val DEFAULT_MIME_TYPE = "video/mp4"
-        private const val STREAM_BUFFER_SIZE = 64 * 1024
+        private const val STREAM_BUFFER_SIZE = 262_144 // 256 KB
         private const val CLIENT_TIMEOUT_MS = 15_000
         private const val MAX_HEADERS = 128
 
@@ -962,7 +951,7 @@ internal class LocalHttpVideoServer(
 
 /**
  * Wrapper que limita a leitura ao número exato de bytes solicitados na resposta HTTP 206
- * e fecha corretamente o stream e o AssetFileDescriptor associado.
+ * e fecha corretamente o stream e o ParcelFileDescriptor associado.
  */
 internal class BoundedRangeInputStream(
     private val delegate: InputStream,
