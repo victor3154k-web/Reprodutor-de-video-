@@ -43,7 +43,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.Closeable
 import java.io.FileInputStream
@@ -55,8 +54,13 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Activity principal (Views/XML, sem Jetpack Compose) com 3 motores de reprodução:
@@ -599,9 +603,12 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Servidor HTTP local leve baseado exclusivamente em java.net.ServerSocket (sem libs externas).
- * Escuta apenas na interface de loopback 127.0.0.1 em uma porta livre e serve vídeos do
- * ContentResolver com suporte completo a HTTP Range (206 Partial Content).
+ * Servidor HTTP local otimizado baseado apenas em java.net.ServerSocket (sem libs externas).
+ * - Mantém cache de metadados (MIME, tamanho, ETag) e um único FileChannel aberto por vídeo
+ *   com leitura posicional thread-safe (pread via channel.read(buffer, position)).
+ * - Limita requisições Range abertas (bytes=start-) a janelas de 4 MB para seeks rápidos.
+ * - Escreve diretamente no OutputStream do socket (sem BufferedOutputStream duplicado).
+ * - Suporta HTTP/1.1 keep-alive, ETag, If-Range e URL versionada (?v=id) por vídeo.
  */
 internal class LocalHttpVideoServer(
     private val contentResolver: ContentResolver,
@@ -611,18 +618,33 @@ internal class LocalHttpVideoServer(
     private var serverSocket: ServerSocket? = null
 
     @Volatile
-    private var activeVideoUri: Uri? = null
+    private var activeSession: VideoSession? = null
 
     @Volatile
     private var running: Boolean = false
 
     private val lock = Any()
+    private val versionCounter = AtomicLong(0L)
 
     /**
-     * Atualiza a URI servida, inicia o ServerSocket se necessário e retorna a URL local.
+     * Prepara a sessão do vídeo (MIME, tamanho, ETag e FileChannel único), inicia o
+     * ServerSocket se necessário e retorna a URL local versionada.
      */
     fun serveUri(uri: Uri): String {
-        activeVideoUri = uri
+        val currentSession = activeSession
+        val session = if (currentSession != null && currentSession.uri == uri && !currentSession.isClosed()) {
+            currentSession
+        } else {
+            val newSession = createSession(uri)
+            val previous = synchronized(lock) {
+                val old = activeSession
+                activeSession = newSession
+                old
+            }
+            previous?.requestClose()
+            newSession
+        }
+
         val socket = synchronized(lock) {
             val current = serverSocket
             if (current != null && !current.isClosed && running) {
@@ -635,18 +657,55 @@ internal class LocalHttpVideoServer(
                 created
             }
         }
-        return "http://$LOOPBACK_HOST:${socket.localPort}$VIDEO_PATH"
+        return "http://$LOOPBACK_HOST:${socket.localPort}$VIDEO_PATH?v=${session.version}"
     }
 
     /**
-     * Encerra o ServerSocket e interrompe o loop de conexões.
+     * Encerra o ServerSocket e agenda o fechamento seguro do FileDescriptor ativo.
      */
     fun stop() {
+        val sessionToClose: VideoSession?
         synchronized(lock) {
             running = false
+            sessionToClose = activeSession
+            activeSession = null
             runCatching { serverSocket?.close() }
             serverSocket = null
         }
+        sessionToClose?.requestClose()
+    }
+
+    private fun createSession(uri: Uri): VideoSession {
+        val version = versionCounter.incrementAndGet()
+        val mimeType = resolveMimeType(uri)
+        val pfd = runCatching { contentResolver.openFileDescriptor(uri, "r") }
+            .onFailure { error ->
+                if (error is SecurityException) {
+                    Log.e(TAG, "Sem permissão de leitura para $uri", error)
+                } else {
+                    Log.w(TAG, "Falha ao abrir FileDescriptor para $uri", error)
+                }
+            }
+            .getOrNull()
+
+        val totalLength = when {
+            pfd != null && pfd.statSize >= 0L -> pfd.statSize
+            else -> querySizeFallback(uri)
+        }
+        val fileStream = pfd?.let { FileInputStream(it.fileDescriptor) }
+        val channel = fileStream?.channel
+        val etag = "\"${uri.toString().hashCode().toUInt()}-$totalLength-$version\""
+
+        return VideoSession(
+            uri = uri,
+            version = version,
+            mimeType = mimeType,
+            totalLength = totalLength,
+            etag = etag,
+            pfd = pfd,
+            fileStream = fileStream,
+            channel = channel
+        )
     }
 
     private fun startAcceptLoop(socket: ServerSocket) {
@@ -654,7 +713,6 @@ internal class LocalHttpVideoServer(
             while (isActive && running && !socket.isClosed) {
                 val client = try {
                     socket.accept().apply {
-                        // Ativa baixa latência e buffer de envio de 256 KB imediatamente após aceitar
                         tcpNoDelay = true
                         sendBufferSize = STREAM_BUFFER_SIZE
                         soTimeout = CLIENT_TIMEOUT_MS
@@ -666,8 +724,7 @@ internal class LocalHttpVideoServer(
                     break
                 }
 
-                // Cada requisição Range paralela do Chrome roda em sua própria coroutine de I/O
-                // sem bloquear o loop serverSocket.accept()
+                // Cada conexão HTTP Range paralela roda em coroutine própria no Dispatchers.IO
                 launch(Dispatchers.IO) {
                     handleClient(client)
                 }
@@ -681,51 +738,80 @@ internal class LocalHttpVideoServer(
                 val reader = BufferedReader(
                     InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII)
                 )
-                val output = BufferedOutputStream(socket.getOutputStream(), STREAM_BUFFER_SIZE)
+                val output = socket.getOutputStream()
+                var keepAliveRequests = 0
 
-                val requestLine = reader.readLine() ?: return
-                val requestParts = requestLine.split(" ")
-                if (requestParts.size < 2) {
-                    writeSimpleResponse(output, 400, "Bad Request", null)
-                    return
-                }
+                // Mantém o socket aberto (keep-alive) para eliminar handshakes TCP entre seeks
+                while (running && keepAliveRequests < MAX_KEEP_ALIVE_REQUESTS) {
+                    val requestLine = reader.readLine() ?: break
+                    if (requestLine.isEmpty()) continue
 
-                val method = requestParts[0].uppercase(Locale.ROOT)
-                val rawPath = requestParts[1].substringBefore('?')
-
-                if (method != "GET" && method != "HEAD") {
-                    writeSimpleResponse(output, 405, "Method Not Allowed", null)
-                    return
-                }
-
-                // Lê cabeçalhos HTTP com limite defensivo para evitar consumo excessivo de memória
-                val headers = mutableMapOf<String, String>()
-                var headerCount = 0
-                while (headerCount < MAX_HEADERS) {
-                    val line = reader.readLine() ?: break
-                    if (line.isEmpty()) break
-                    val colon = line.indexOf(':')
-                    if (colon > 0) {
-                        val name = line.substring(0, colon).trim().lowercase(Locale.ROOT)
-                        val value = line.substring(colon + 1).trim()
-                        headers[name] = value
+                    val requestParts = requestLine.split(" ")
+                    if (requestParts.size < 2) {
+                        writeSimpleResponse(output, 400, "Bad Request", keepAlive = false, null)
+                        break
                     }
-                    headerCount++
-                }
 
-                if (rawPath != VIDEO_PATH) {
-                    writeSimpleResponse(output, 404, "Not Found", null)
-                    return
-                }
+                    val method = requestParts[0].uppercase(Locale.ROOT)
+                    val rawPath = requestParts[1].substringBefore('?')
 
-                val videoUri = activeVideoUri ?: run {
-                    writeSimpleResponse(output, 404, "Not Found", null)
-                    return
-                }
+                    val headers = mutableMapOf<String, String>()
+                    var headerCount = 0
+                    while (headerCount < MAX_HEADERS) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        val colon = line.indexOf(':')
+                        if (colon > 0) {
+                            val name = line.substring(0, colon).trim().lowercase(Locale.ROOT)
+                            val value = line.substring(colon + 1).trim()
+                            headers[name] = value
+                        }
+                        headerCount++
+                    }
 
-                serveVideo(output, videoUri, method == "HEAD", headers["range"])
+                    val clientWantsClose =
+                        headers["connection"]?.equals("close", ignoreCase = true) == true
+                    val keepAlive = !clientWantsClose && running &&
+                        (keepAliveRequests + 1) < MAX_KEEP_ALIVE_REQUESTS
+
+                    if (method != "GET" && method != "HEAD") {
+                        writeSimpleResponse(output, 405, "Method Not Allowed", keepAlive, null)
+                        if (!keepAlive) break
+                        keepAliveRequests++
+                        continue
+                    }
+
+                    if (rawPath != VIDEO_PATH) {
+                        writeSimpleResponse(output, 404, "Not Found", keepAlive, null)
+                        if (!keepAlive) break
+                        keepAliveRequests++
+                        continue
+                    }
+
+                    val session = activeSession
+                    if (session == null || !session.acquire()) {
+                        writeSimpleResponse(output, 404, "Not Found", keepAlive = false, null)
+                        break
+                    }
+
+                    val streamedCompletely = try {
+                        serveVideo(
+                            output = output,
+                            session = session,
+                            isHead = (method == "HEAD"),
+                            rangeHeader = headers["range"],
+                            ifRangeHeader = headers["if-range"],
+                            keepAlive = keepAlive
+                        )
+                    } finally {
+                        session.release()
+                    }
+
+                    if (!keepAlive || !streamedCompletely) break
+                    keepAliveRequests++
+                }
             } catch (_: SocketException) {
-                // Normal quando o Chrome cancela (Broken pipe / reset) uma requisição Range antiga ao fazer seek
+                // Normal quando o Chrome cancela (Broken pipe / reset) uma requisição Range antiga no seek
             } catch (e: IOException) {
                 val message = e.message.orEmpty()
                 if (!message.contains("Broken pipe", ignoreCase = true) &&
@@ -737,91 +823,138 @@ internal class LocalHttpVideoServer(
         }
     }
 
+    /**
+     * Envia resposta HTTP 200 ou 206 com escrita direta (zero cópia intermediária em
+     * BufferedOutputStream). Retorna true se o corpo foi completamente enviado ao socket.
+     */
     private fun serveVideo(
-        output: BufferedOutputStream,
-        uri: Uri,
+        output: OutputStream,
+        session: VideoSession,
         isHead: Boolean,
-        rangeHeader: String?
-    ) {
-        val mimeType = resolveMimeType(uri)
-        val totalLength = queryContentLength(uri)
+        rangeHeader: String?,
+        ifRangeHeader: String?,
+        keepAlive: Boolean
+    ): Boolean {
+        val totalLength = session.totalLength
+        val connectionHeader = if (keepAlive) "keep-alive" else "close"
+        val ifRangeMatches = ifRangeHeader.isNullOrBlank() || ifRangeHeader.trim() == session.etag
 
-        if (rangeHeader.isNullOrBlank() || totalLength <= 0L) {
+        // Resposta completa (200 OK) quando não há Range, If-Range difere ou tamanho é desconhecido
+        if (rangeHeader.isNullOrBlank() || totalLength <= 0L || !ifRangeMatches) {
             val headerBuilder = StringBuilder()
                 .append("HTTP/1.1 200 OK\r\n")
-                .append("Content-Type: ").append(mimeType).append("\r\n")
+                .append("Content-Type: ").append(session.mimeType).append("\r\n")
                 .append("Accept-Ranges: bytes\r\n")
-                .append("Cache-Control: no-store\r\n")
-                .append("Connection: close\r\n")
+                .append("ETag: ").append(session.etag).append("\r\n")
+                .append("Cache-Control: private, max-age=3600\r\n")
+                .append("Connection: ").append(connectionHeader).append("\r\n")
             if (totalLength > 0L) {
                 headerBuilder.append("Content-Length: ").append(totalLength).append("\r\n")
             }
             headerBuilder.append("\r\n")
 
             output.write(headerBuilder.toString().toByteArray(StandardCharsets.US_ASCII))
-            if (!isHead) {
-                openStreamAt(uri, 0L, totalLength)?.use { stream ->
-                    copyStream(stream, output)
-                }
+            if (isHead) {
+                output.flush()
+                return totalLength > 0L
             }
+            val completed = streamFromSession(session, output, startByte = 0L, bytesToRead = totalLength)
             output.flush()
-            return
+            return completed && totalLength > 0L
         }
 
-        val range = parseByteRange(rangeHeader, totalLength)
+        val range = parseByteRange(rangeHeader, totalLength, MAX_OPEN_RANGE_CHUNK_BYTES)
         if (range == null) {
             writeSimpleResponse(
                 output,
                 416,
                 "Range Not Satisfiable",
+                keepAlive,
                 mapOf(
                     "Accept-Ranges" to "bytes",
-                    "Content-Range" to "bytes */$totalLength"
+                    "Content-Range" to "bytes */$totalLength",
+                    "ETag" to session.etag
                 )
             )
-            return
+            return true
         }
 
         val chunkLength = (range.end - range.start) + 1L
         val responseHeaders = StringBuilder()
             .append("HTTP/1.1 206 Partial Content\r\n")
-            .append("Content-Type: ").append(mimeType).append("\r\n")
+            .append("Content-Type: ").append(session.mimeType).append("\r\n")
             .append("Accept-Ranges: bytes\r\n")
+            .append("ETag: ").append(session.etag).append("\r\n")
             .append("Content-Range: bytes ").append(range.start).append('-').append(range.end)
             .append('/').append(totalLength).append("\r\n")
             .append("Content-Length: ").append(chunkLength).append("\r\n")
-            .append("Cache-Control: no-store\r\n")
-            .append("Connection: close\r\n\r\n")
+            .append("Cache-Control: private, max-age=3600\r\n")
+            .append("Connection: ").append(connectionHeader).append("\r\n\r\n")
 
         output.write(responseHeaders.toString().toByteArray(StandardCharsets.US_ASCII))
-        if (!isHead) {
-            openStreamAt(uri, range.start, chunkLength)?.use { stream ->
-                copyStream(stream, output)
-            }
+        if (isHead) {
+            output.flush()
+            return true
         }
+        val completed = streamFromSession(session, output, startByte = range.start, bytesToRead = chunkLength)
         output.flush()
+        return completed
     }
 
-    private fun copyStream(input: InputStream, output: OutputStream) {
-        val buffer = ByteArray(STREAM_BUFFER_SIZE)
-        while (running) {
-            val read = input.read(buffer)
-            if (read == -1) break
-            output.write(buffer, 0, read)
+    /**
+     * Lê o intervalo exato usando pread posicional (FileChannel.read(buffer, offset)),
+     * thread-safe para múltiplas conexões simultâneas sem reabrir o arquivo nem copiar buffers.
+     */
+    private fun streamFromSession(
+        session: VideoSession,
+        output: OutputStream,
+        startByte: Long,
+        bytesToRead: Long
+    ): Boolean {
+        val channel = session.channel ?: return false
+        val buffer = ByteBuffer.allocate(STREAM_BUFFER_SIZE)
+        val backingArray = buffer.array()
+        var position = startByte
+        var remaining = bytesToRead
+
+        while (running && !session.isClosed()) {
+            if (remaining == 0L) return true
+            val maxRead = if (remaining > 0L) {
+                minOf(STREAM_BUFFER_SIZE.toLong(), remaining).toInt()
+            } else {
+                STREAM_BUFFER_SIZE
+            }
+
+            buffer.clear()
+            buffer.limit(maxRead)
+
+            val read = try {
+                channel.read(buffer, position)
+            } catch (e: IOException) {
+                Log.w(TAG, "Falha em pread no byte $position", e)
+                return false
+            }
+
+            if (read <= 0) return remaining <= 0L
+
+            output.write(backingArray, 0, read)
+            position += read
+            if (remaining > 0L) remaining -= read
         }
+        return false
     }
 
     private fun writeSimpleResponse(
-        output: BufferedOutputStream,
+        output: OutputStream,
         status: Int,
         reason: String,
+        keepAlive: Boolean,
         extraHeaders: Map<String, String>?
     ) {
         val builder = StringBuilder()
             .append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
             .append("Content-Length: 0\r\n")
-            .append("Cache-Control: no-store\r\n")
-            .append("Connection: close\r\n")
+            .append("Connection: ").append(if (keepAlive) "keep-alive" else "close").append("\r\n")
         extraHeaders?.forEach { (key, value) ->
             builder.append(key).append(": ").append(value).append("\r\n")
         }
@@ -842,13 +975,7 @@ internal class LocalHttpVideoServer(
         return if (!mapped.isNullOrBlank()) mapped else DEFAULT_MIME_TYPE
     }
 
-    private fun queryContentLength(uri: Uri): Long {
-        runCatching {
-            contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                val statSize = pfd.statSize
-                if (statSize >= 0L) return statSize
-            }
-        }
+    private fun querySizeFallback(uri: Uri): Long {
         return runCatching {
             contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
                 ?.use { cursor ->
@@ -863,35 +990,53 @@ internal class LocalHttpVideoServer(
     }
 
     /**
-     * Abre o arquivo diretamente via ParcelFileDescriptor e posiciona o FileChannel
-     * no byte exato solicitado pelo cabeçalho Range (seek O(1) instantâneo, sem skip()).
+     * Sessão de vídeo com contagem de referências para fechar o ParcelFileDescriptor
+     * somente depois que todas as coroutines de leitura em andamento finalizarem.
      */
-    private fun openStreamAt(uri: Uri, startByte: Long, bytesToRead: Long): InputStream? {
-        val pfd = try {
-            contentResolver.openFileDescriptor(uri, "r")
-        } catch (e: SecurityException) {
-            Log.e(TAG, "Sem permissão de leitura para $uri", e)
-            null
-        } catch (e: IOException) {
-            Log.w(TAG, "Falha ao abrir FileDescriptor para $uri", e)
-            null
-        } ?: return null
+    private class VideoSession(
+        val uri: Uri,
+        val version: Long,
+        val mimeType: String,
+        val totalLength: Long,
+        val etag: String,
+        private val pfd: android.os.ParcelFileDescriptor?,
+        private val fileStream: FileInputStream?,
+        val channel: FileChannel?
+    ) {
+        private val closeRequested = AtomicBoolean(false)
+        private val resourcesClosed = AtomicBoolean(false)
+        private val activeReaders = AtomicInteger(0)
 
-        val fileStream = FileInputStream(pfd.fileDescriptor)
-        return try {
-            if (startByte > 0L) {
-                fileStream.channel.position(startByte)
+        fun isClosed(): Boolean = closeRequested.get()
+
+        fun acquire(): Boolean {
+            if (closeRequested.get()) return false
+            activeReaders.incrementAndGet()
+            if (closeRequested.get()) {
+                release()
+                return false
             }
-            BoundedRangeInputStream(
-                delegate = fileStream,
-                maxBytes = bytesToRead,
-                extraCloseable = pfd
-            )
-        } catch (e: IOException) {
-            Log.w(TAG, "Falha ao posicionar FileChannel no byte $startByte", e)
-            runCatching { fileStream.close() }
-            runCatching { pfd.close() }
-            null
+            return true
+        }
+
+        fun release() {
+            if (activeReaders.decrementAndGet() == 0 && closeRequested.get()) {
+                closeResourcesOnce()
+            }
+        }
+
+        fun requestClose() {
+            closeRequested.set(true)
+            if (activeReaders.get() == 0) {
+                closeResourcesOnce()
+            }
+        }
+
+        private fun closeResourcesOnce() {
+            if (resourcesClosed.compareAndSet(false, true)) {
+                runCatching { fileStream?.close() }
+                runCatching { pfd?.close() }
+            }
         }
     }
 
@@ -901,16 +1046,22 @@ internal class LocalHttpVideoServer(
         private const val VIDEO_PATH = "/video"
         private const val DEFAULT_MIME_TYPE = "video/mp4"
         private const val STREAM_BUFFER_SIZE = 262_144 // 256 KB
+        private const val MAX_OPEN_RANGE_CHUNK_BYTES = 4L * 1024L * 1024L // 4 MB
         private const val CLIENT_TIMEOUT_MS = 15_000
         private const val MAX_HEADERS = 128
+        private const val MAX_KEEP_ALIVE_REQUESTS = 100
 
         internal data class ByteRange(val start: Long, val end: Long)
 
         /**
          * Faz o parse seguro de cabeçalhos HTTP Range (RFC 9110):
-         * "bytes=start-end", "bytes=start-" e "bytes=-suffix".
+         * "bytes=start-end", "bytes=start-" (limitado a [maxOpenRangeBytes]) e "bytes=-suffix".
          */
-        internal fun parseByteRange(rangeHeader: String, totalLength: Long): ByteRange? {
+        internal fun parseByteRange(
+            rangeHeader: String,
+            totalLength: Long,
+            maxOpenRangeBytes: Long = Long.MAX_VALUE
+        ): ByteRange? {
             if (totalLength <= 0L) return null
             val trimmed = rangeHeader.trim()
             if (!trimmed.startsWith("bytes=", ignoreCase = true)) return null
@@ -932,7 +1083,12 @@ internal class LocalHttpVideoServer(
                     startText.isNotEmpty() && endText.isEmpty() -> {
                         val start = startText.toLong()
                         if (start < 0L || start >= totalLength) return null
-                        ByteRange(start, totalLength - 1L)
+                        val maxEnd = if (maxOpenRangeBytes > 0L && maxOpenRangeBytes < Long.MAX_VALUE) {
+                            (start + maxOpenRangeBytes - 1L).coerceAtMost(totalLength - 1L)
+                        } else {
+                            totalLength - 1L
+                        }
+                        ByteRange(start, maxEnd)
                     }
                     startText.isNotEmpty() && endText.isNotEmpty() -> {
                         val start = startText.toLong()

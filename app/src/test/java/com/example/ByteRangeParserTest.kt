@@ -27,6 +27,26 @@ class ByteRangeParserTest {
     }
 
     @Test
+    fun `caps open ended range to configured window size`() {
+        val fourMb = 4L * 1024L * 1024L
+        val totalSize = 50L * 1024L * 1024L
+        val range = LocalHttpVideoServer.parseByteRange("bytes=1024-", totalSize, fourMb)
+        assertEquals(
+            LocalHttpVideoServer.Companion.ByteRange(1024L, 1024L + fourMb - 1L),
+            range
+        )
+    }
+
+    @Test
+    fun `caps open ended range cleanly near end of file`() {
+        val fourMb = 4L * 1024L * 1024L
+        val totalSize = 10L * 1024L * 1024L
+        val start = totalSize - 1024L
+        val range = LocalHttpVideoServer.parseByteRange("bytes=$start-", totalSize, fourMb)
+        assertEquals(LocalHttpVideoServer.Companion.ByteRange(start, totalSize - 1L), range)
+    }
+
+    @Test
     fun `parses suffix range`() {
         val range = LocalHttpVideoServer.parseByteRange("bytes=-250", 1000L)
         assertEquals(LocalHttpVideoServer.Companion.ByteRange(750L, 999L), range)
