@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">MediaDoc Player</string>
+    <string name="empty_title">Reprodutor Nativo de Vídeo</string>
+    <string name="empty_subtitle">Abra um arquivo local para reproduzir com a interface MediaDocument do Chromium e busca instantânea por HTTP Range.</string>
+    <string name="select_video">Selecionar vídeo</string>
+    <string name="change_video">Trocar vídeo</string>
+    <string name="cd_app_emblem">Ícone do reprodutor de vídeo</string>
+    <string name="cd_select_video">Abrir seletor de vídeos do dispositivo</string>
+    <string name="cd_change_video">Selecionar outro vídeo</string>
+    <string name="error_no_video_uri">Não foi possível abrir o vídeo selecionado.</string>
+    <string name="error_picker_unavailable">Seletor de mídia indisponível neste dispositivo.</string>
+    <string name="error_playback_failed">Falha ao carregar o vídeo no WebView.</string>
+</resources>

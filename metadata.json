@@ -1,0 +1,6 @@
+{
+  "name": "MediaDoc Player",
+  "description": "Reprodutor de vídeos locais via interface nativa MediaDocument do Chromium/WebView com suporte a HTTP Range e tela cheia imersiva.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
