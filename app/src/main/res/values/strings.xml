@@ -1,22 +1,42 @@
 <resources>
     <string name="app_name">MediaDoc Player</string>
-    <string name="empty_title">Reprodutor Nativo de Vídeo</string>
-    <string name="empty_subtitle">Abra um arquivo local para reproduzir com a interface MediaDocument do Chromium e busca instantânea por HTTP Range.</string>
+    <string name="empty_title">Reprodutor Multi-Motor</string>
+    <string name="empty_subtitle">Escolha o motor de reprodução e abra um vídeo local sem permissões de armazenamento.</string>
+    <string name="section_engine">Motor de reprodução</string>
+
+    <string name="engine_hw_title">ExoPlayer (Hardware Nativo)</string>
+    <string name="engine_hw_desc">Decodificação nativa por hardware, máxima eficiência energética.</string>
+    <string name="engine_hw_short">HW Nativo</string>
+
+    <string name="engine_ffmpeg_title">ExoPlayer + FFmpeg (Software 2K)</string>
+    <string name="engine_ffmpeg_desc">Prioriza extensão FFmpeg e fallback para vídeos 2K, AV1 e VP9 pesados.</string>
+    <string name="engine_ffmpeg_short">FFmpeg</string>
+
+    <string name="engine_chrome_title">Chrome Custom Tabs</string>
+    <string name="engine_chrome_desc">Servidor HTTP local (127.0.0.1) com Range 206 no motor do Chrome.</string>
+    <string name="engine_chrome_short">Chrome</string>
+
     <string name="select_video">Selecionar vídeo</string>
     <string name="change_video">Trocar vídeo</string>
     <string name="loop_on">Loop: ON</string>
     <string name="loop_off">Loop: OFF</string>
-    <string name="compat_mode">Compat. Software</string>
+
     <string name="cd_app_emblem">Ícone do reprodutor de vídeo</string>
     <string name="cd_select_video">Abrir seletor de vídeos do dispositivo</string>
     <string name="cd_change_video">Selecionar outro vídeo</string>
-    <string name="cd_toggle_loop">Alternar repetição automática do vídeo</string>
-    <string name="cd_toggle_compat">Alternar modo de compatibilidade por software</string>
-    <string name="toast_loop_enabled">Loop ativado</string>
+    <string name="cd_toggle_loop">Alternar repetição automática no ExoPlayer</string>
+    <string name="cd_engine_hw">Selecionar motor ExoPlayer com hardware nativo</string>
+    <string name="cd_engine_ffmpeg">Selecionar motor ExoPlayer com FFmpeg</string>
+    <string name="cd_engine_chrome">Selecionar motor Chrome Custom Tabs</string>
+
+    <string name="toast_loop_enabled">Loop ativado (ExoPlayer)</string>
     <string name="toast_loop_disabled">Loop desativado</string>
-    <string name="toast_software_enabled">Modo Compatibilidade (Software) ativado</string>
-    <string name="toast_hardware_enabled">Aceleração por Hardware restaurada</string>
+    <string name="toast_engine_hw">ExoPlayer (Hardware Nativo)</string>
+    <string name="toast_engine_ffmpeg">ExoPlayer + FFmpeg (Preferencial)</string>
+    <string name="toast_chrome_launched">Abrindo no Chrome Custom Tabs…</string>
+    <string name="toast_chrome_fallback">Custom Tabs indisponível; abrindo no navegador padrão.</string>
     <string name="error_no_video_uri">Não foi possível abrir o vídeo selecionado.</string>
     <string name="error_picker_unavailable">Seletor de mídia indisponível neste dispositivo.</string>
-    <string name="error_playback_failed">Falha ao carregar o vídeo no WebView.</string>
+    <string name="error_server_failed">Falha ao iniciar o servidor HTTP local.</string>
+    <string name="error_playback_failed">Falha ao reproduzir vídeo: %1$s</string>
 </resources>

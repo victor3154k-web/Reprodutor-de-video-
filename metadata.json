@@ -1,6 +1,6 @@
 {
   "name": "MediaDoc Player",
-  "description": "Reprodutor de vídeos locais via interface nativa MediaDocument do Chromium/WebView com suporte a HTTP Range e tela cheia imersiva.",
+  "description": "Reprodutor de vídeos locais com 3 motores selecionáveis: ExoPlayer (Hardware), ExoPlayer + FFmpeg e Chrome Custom Tabs via servidor HTTP Range local.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
