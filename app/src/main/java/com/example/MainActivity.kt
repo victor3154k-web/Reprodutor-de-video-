@@ -604,11 +604,12 @@ class MainActivity : ComponentActivity() {
 
 /**
  * Servidor HTTP local otimizado baseado apenas em java.net.ServerSocket (sem libs externas).
- * - Mantém cache de metadados (MIME, tamanho, ETag) e um único FileChannel aberto por vídeo
- *   com leitura posicional thread-safe (pread via channel.read(buffer, position)).
- * - Limita requisições Range abertas (bytes=start-) a janelas de 4 MB para seeks rápidos.
- * - Escreve diretamente no OutputStream do socket (sem BufferedOutputStream duplicado).
- * - Suporta HTTP/1.1 keep-alive, ETag, If-Range e URL versionada (?v=id) por vídeo.
+ * - Cache de metadados (MIME, tamanho, ETag) + um único FileChannel aberto por vídeo (pread).
+ * - Buffer aumentado para 1 MB (1_048_576 bytes) com pool reutilizável (sem pressão no GC).
+ * - Cache LRU em memória de blocos de 1 MB (até 16 MB, limitado pela RAM do app) para seeks
+ *   e metadados (moov atom) instantâneos.
+ * - Sem corte artificial em 4 MB nas requisições Range abertas (evita pausas em vídeos 2K).
+ * - Connection: close para eliminar bloqueio de fila (head-of-line) ao arrastar a barra rápido.
  */
 internal class LocalHttpVideoServer(
     private val contentResolver: ContentResolver,
@@ -625,6 +626,23 @@ internal class LocalHttpVideoServer(
 
     private val lock = Any()
     private val versionCounter = AtomicLong(0L)
+    private val bufferPool = ArrayDeque<ByteBuffer>()
+    private val poolLock = Any()
+
+    private fun acquireBuffer(): ByteBuffer {
+        synchronized(poolLock) {
+            if (bufferPool.isNotEmpty()) return bufferPool.removeFirst()
+        }
+        return ByteBuffer.allocate(STREAM_BUFFER_SIZE)
+    }
+
+    private fun releaseBuffer(buffer: ByteBuffer) {
+        synchronized(poolLock) {
+            if (bufferPool.size < MAX_POOLED_BUFFERS) {
+                bufferPool.addLast(buffer)
+            }
+        }
+    }
 
     /**
      * Prepara a sessão do vídeo (MIME, tamanho, ETag e FileChannel único), inicia o
@@ -671,6 +689,9 @@ internal class LocalHttpVideoServer(
             activeSession = null
             runCatching { serverSocket?.close() }
             serverSocket = null
+        }
+        synchronized(poolLock) {
+            bufferPool.clear()
         }
         sessionToClose?.requestClose()
     }
@@ -739,76 +760,59 @@ internal class LocalHttpVideoServer(
                     InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII)
                 )
                 val output = socket.getOutputStream()
-                var keepAliveRequests = 0
 
-                // Mantém o socket aberto (keep-alive) para eliminar handshakes TCP entre seeks
-                while (running && keepAliveRequests < MAX_KEEP_ALIVE_REQUESTS) {
-                    val requestLine = reader.readLine() ?: break
-                    if (requestLine.isEmpty()) continue
+                val requestLine = reader.readLine() ?: return
+                if (requestLine.isEmpty()) return
 
-                    val requestParts = requestLine.split(" ")
-                    if (requestParts.size < 2) {
-                        writeSimpleResponse(output, 400, "Bad Request", keepAlive = false, null)
-                        break
+                val requestParts = requestLine.split(" ")
+                if (requestParts.size < 2) {
+                    writeSimpleResponse(output, 400, "Bad Request", null)
+                    return
+                }
+
+                val method = requestParts[0].uppercase(Locale.ROOT)
+                val rawPath = requestParts[1].substringBefore('?')
+
+                val headers = mutableMapOf<String, String>()
+                var headerCount = 0
+                while (headerCount < MAX_HEADERS) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                    val colon = line.indexOf(':')
+                    if (colon > 0) {
+                        val name = line.substring(0, colon).trim().lowercase(Locale.ROOT)
+                        val value = line.substring(colon + 1).trim()
+                        headers[name] = value
                     }
+                    headerCount++
+                }
 
-                    val method = requestParts[0].uppercase(Locale.ROOT)
-                    val rawPath = requestParts[1].substringBefore('?')
+                if (method != "GET" && method != "HEAD") {
+                    writeSimpleResponse(output, 405, "Method Not Allowed", null)
+                    return
+                }
 
-                    val headers = mutableMapOf<String, String>()
-                    var headerCount = 0
-                    while (headerCount < MAX_HEADERS) {
-                        val line = reader.readLine() ?: break
-                        if (line.isEmpty()) break
-                        val colon = line.indexOf(':')
-                        if (colon > 0) {
-                            val name = line.substring(0, colon).trim().lowercase(Locale.ROOT)
-                            val value = line.substring(colon + 1).trim()
-                            headers[name] = value
-                        }
-                        headerCount++
-                    }
+                if (rawPath != VIDEO_PATH) {
+                    writeSimpleResponse(output, 404, "Not Found", null)
+                    return
+                }
 
-                    val clientWantsClose =
-                        headers["connection"]?.equals("close", ignoreCase = true) == true
-                    val keepAlive = !clientWantsClose && running &&
-                        (keepAliveRequests + 1) < MAX_KEEP_ALIVE_REQUESTS
+                val session = activeSession
+                if (session == null || !session.acquire()) {
+                    writeSimpleResponse(output, 404, "Not Found", null)
+                    return
+                }
 
-                    if (method != "GET" && method != "HEAD") {
-                        writeSimpleResponse(output, 405, "Method Not Allowed", keepAlive, null)
-                        if (!keepAlive) break
-                        keepAliveRequests++
-                        continue
-                    }
-
-                    if (rawPath != VIDEO_PATH) {
-                        writeSimpleResponse(output, 404, "Not Found", keepAlive, null)
-                        if (!keepAlive) break
-                        keepAliveRequests++
-                        continue
-                    }
-
-                    val session = activeSession
-                    if (session == null || !session.acquire()) {
-                        writeSimpleResponse(output, 404, "Not Found", keepAlive = false, null)
-                        break
-                    }
-
-                    val streamedCompletely = try {
-                        serveVideo(
-                            output = output,
-                            session = session,
-                            isHead = (method == "HEAD"),
-                            rangeHeader = headers["range"],
-                            ifRangeHeader = headers["if-range"],
-                            keepAlive = keepAlive
-                        )
-                    } finally {
-                        session.release()
-                    }
-
-                    if (!keepAlive || !streamedCompletely) break
-                    keepAliveRequests++
+                try {
+                    serveVideo(
+                        output = output,
+                        session = session,
+                        isHead = (method == "HEAD"),
+                        rangeHeader = headers["range"],
+                        ifRangeHeader = headers["if-range"]
+                    )
+                } finally {
+                    session.release()
                 }
             } catch (_: SocketException) {
                 // Normal quando o Chrome cancela (Broken pipe / reset) uma requisição Range antiga no seek
@@ -824,22 +828,19 @@ internal class LocalHttpVideoServer(
     }
 
     /**
-     * Envia resposta HTTP 200 ou 206 com escrita direta (zero cópia intermediária em
-     * BufferedOutputStream). Retorna true se o corpo foi completamente enviado ao socket.
+     * Envia resposta HTTP 200 ou 206 diretamente no OutputStream com buffer reutilizado de 1 MB
+     * e cache LRU em memória (sem corte artificial em 4 MB nas requisições Range abertas).
      */
     private fun serveVideo(
         output: OutputStream,
         session: VideoSession,
         isHead: Boolean,
         rangeHeader: String?,
-        ifRangeHeader: String?,
-        keepAlive: Boolean
-    ): Boolean {
+        ifRangeHeader: String?
+    ) {
         val totalLength = session.totalLength
-        val connectionHeader = if (keepAlive) "keep-alive" else "close"
         val ifRangeMatches = ifRangeHeader.isNullOrBlank() || ifRangeHeader.trim() == session.etag
 
-        // Resposta completa (200 OK) quando não há Range, If-Range difere ou tamanho é desconhecido
         if (rangeHeader.isNullOrBlank() || totalLength <= 0L || !ifRangeMatches) {
             val headerBuilder = StringBuilder()
                 .append("HTTP/1.1 200 OK\r\n")
@@ -847,20 +848,18 @@ internal class LocalHttpVideoServer(
                 .append("Accept-Ranges: bytes\r\n")
                 .append("ETag: ").append(session.etag).append("\r\n")
                 .append("Cache-Control: private, max-age=3600\r\n")
-                .append("Connection: ").append(connectionHeader).append("\r\n")
+                .append("Connection: close\r\n")
             if (totalLength > 0L) {
                 headerBuilder.append("Content-Length: ").append(totalLength).append("\r\n")
             }
             headerBuilder.append("\r\n")
 
             output.write(headerBuilder.toString().toByteArray(StandardCharsets.US_ASCII))
-            if (isHead) {
-                output.flush()
-                return totalLength > 0L
+            if (!isHead) {
+                streamFromSession(session, output, startByte = 0L, bytesToRead = totalLength)
             }
-            val completed = streamFromSession(session, output, startByte = 0L, bytesToRead = totalLength)
             output.flush()
-            return completed && totalLength > 0L
+            return
         }
 
         val range = parseByteRange(rangeHeader, totalLength, MAX_OPEN_RANGE_CHUNK_BYTES)
@@ -869,14 +868,13 @@ internal class LocalHttpVideoServer(
                 output,
                 416,
                 "Range Not Satisfiable",
-                keepAlive,
                 mapOf(
                     "Accept-Ranges" to "bytes",
                     "Content-Range" to "bytes */$totalLength",
                     "ETag" to session.etag
                 )
             )
-            return true
+            return
         }
 
         val chunkLength = (range.end - range.start) + 1L
@@ -889,72 +887,111 @@ internal class LocalHttpVideoServer(
             .append('/').append(totalLength).append("\r\n")
             .append("Content-Length: ").append(chunkLength).append("\r\n")
             .append("Cache-Control: private, max-age=3600\r\n")
-            .append("Connection: ").append(connectionHeader).append("\r\n\r\n")
+            .append("Connection: close\r\n\r\n")
 
         output.write(responseHeaders.toString().toByteArray(StandardCharsets.US_ASCII))
-        if (isHead) {
-            output.flush()
-            return true
+        if (!isHead) {
+            streamFromSession(session, output, startByte = range.start, bytesToRead = chunkLength)
         }
-        val completed = streamFromSession(session, output, startByte = range.start, bytesToRead = chunkLength)
         output.flush()
-        return completed
     }
 
     /**
-     * Lê o intervalo exato usando pread posicional (FileChannel.read(buffer, offset)),
-     * thread-safe para múltiplas conexões simultâneas sem reabrir o arquivo nem copiar buffers.
+     * Lê primeiro do cache LRU em memória (blocos alinhados de 1 MB) e, em caso de miss,
+     * lê direto via pread (FileChannel.read) usando buffer de 1 MB do pool.
+     * No primeiro bloco desalinhado de um seek frio, lê exatamente do offset solicitado
+     * para entregar o primeiro byte sem desperdiçar I/O antes do ponto de reprodução.
      */
     private fun streamFromSession(
         session: VideoSession,
         output: OutputStream,
         startByte: Long,
         bytesToRead: Long
-    ): Boolean {
-        val channel = session.channel ?: return false
-        val buffer = ByteBuffer.allocate(STREAM_BUFFER_SIZE)
+    ) {
+        val channel = session.channel ?: return
+        val buffer = acquireBuffer()
         val backingArray = buffer.array()
         var position = startByte
         var remaining = bytesToRead
 
-        while (running && !session.isClosed()) {
-            if (remaining == 0L) return true
-            val maxRead = if (remaining > 0L) {
-                minOf(STREAM_BUFFER_SIZE.toLong(), remaining).toInt()
-            } else {
-                STREAM_BUFFER_SIZE
+        try {
+            while (running && !session.isClosed()) {
+                if (remaining == 0L) return
+
+                val blockIndex = position / CACHE_BLOCK_SIZE
+                val offsetInBlock = (position % CACHE_BLOCK_SIZE).toInt()
+
+                // Tenta atender instantaneamente pelo cache LRU em RAM
+                val cached = session.getCachedBlock(blockIndex)
+                if (cached != null && offsetInBlock < cached.size) {
+                    val available = cached.size - offsetInBlock
+                    val toWrite = if (remaining > 0L) {
+                        minOf(available.toLong(), remaining).toInt()
+                    } else {
+                        available
+                    }
+                    output.write(cached, offsetInBlock, toWrite)
+                    position += toWrite
+                    if (remaining > 0L) remaining -= toWrite
+                    continue
+                }
+
+                // Primeiro chunk desalinhado no seek: lê direto do offset para menor latência
+                val readLimit = if (offsetInBlock == 0) {
+                    if (remaining > 0L) {
+                        minOf(STREAM_BUFFER_SIZE.toLong(), remaining).toInt()
+                    } else {
+                        STREAM_BUFFER_SIZE
+                    }
+                } else {
+                    val untilNextBoundary = CACHE_BLOCK_SIZE - offsetInBlock
+                    if (remaining > 0L) {
+                        minOf(untilNextBoundary.toLong(), remaining).toInt()
+                    } else {
+                        untilNextBoundary
+                    }
+                }
+
+                buffer.clear()
+                buffer.limit(readLimit)
+
+                val read = try {
+                    channel.read(buffer, position)
+                } catch (e: IOException) {
+                    Log.w(TAG, "Falha em pread no byte $position", e)
+                    return
+                }
+
+                if (read <= 0) return
+
+                output.write(backingArray, 0, read)
+
+                // Guarda no cache apenas blocos alinhados completos (ou o último bloco do arquivo)
+                val isFullBlock = (offsetInBlock == 0 && read == CACHE_BLOCK_SIZE)
+                val isTailBlock = (offsetInBlock == 0 && session.totalLength > 0L &&
+                    position + read >= session.totalLength)
+                if (isFullBlock || isTailBlock) {
+                    session.putCachedBlock(blockIndex, backingArray.copyOf(read))
+                }
+
+                position += read
+                if (remaining > 0L) remaining -= read
             }
-
-            buffer.clear()
-            buffer.limit(maxRead)
-
-            val read = try {
-                channel.read(buffer, position)
-            } catch (e: IOException) {
-                Log.w(TAG, "Falha em pread no byte $position", e)
-                return false
-            }
-
-            if (read <= 0) return remaining <= 0L
-
-            output.write(backingArray, 0, read)
-            position += read
-            if (remaining > 0L) remaining -= read
+        } finally {
+            releaseBuffer(buffer)
         }
-        return false
     }
 
     private fun writeSimpleResponse(
         output: OutputStream,
         status: Int,
         reason: String,
-        keepAlive: Boolean,
         extraHeaders: Map<String, String>?
     ) {
         val builder = StringBuilder()
             .append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
             .append("Content-Length: 0\r\n")
-            .append("Connection: ").append(if (keepAlive) "keep-alive" else "close").append("\r\n")
+            .append("Connection: close\r\n")
         extraHeaders?.forEach { (key, value) ->
             builder.append(key).append(": ").append(value).append("\r\n")
         }
@@ -1007,6 +1044,29 @@ internal class LocalHttpVideoServer(
         private val resourcesClosed = AtomicBoolean(false)
         private val activeReaders = AtomicInteger(0)
 
+        // Cache LRU em memória de blocos de 1 MB (seguro para dispositivos com menos RAM)
+        private val maxCacheBlocks: Int = run {
+            val maxHeapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L)).toInt()
+            (maxHeapMb / 8).coerceIn(4, MAX_CACHE_BLOCKS)
+        }
+        private val cacheLock = Any()
+        private val blockCache = object : LinkedHashMap<Long, ByteArray>(maxCacheBlocks + 1, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean {
+                return size > maxCacheBlocks
+            }
+        }
+
+        fun getCachedBlock(blockIndex: Long): ByteArray? = synchronized(cacheLock) {
+            blockCache[blockIndex]
+        }
+
+        fun putCachedBlock(blockIndex: Long, data: ByteArray) {
+            if (closeRequested.get()) return
+            synchronized(cacheLock) {
+                blockCache[blockIndex] = data
+            }
+        }
+
         fun isClosed(): Boolean = closeRequested.get()
 
         fun acquire(): Boolean {
@@ -1027,6 +1087,9 @@ internal class LocalHttpVideoServer(
 
         fun requestClose() {
             closeRequested.set(true)
+            synchronized(cacheLock) {
+                blockCache.clear()
+            }
             if (activeReaders.get() == 0) {
                 closeResourcesOnce()
             }
@@ -1045,11 +1108,13 @@ internal class LocalHttpVideoServer(
         private const val LOOPBACK_HOST = "127.0.0.1"
         private const val VIDEO_PATH = "/video"
         private const val DEFAULT_MIME_TYPE = "video/mp4"
-        private const val STREAM_BUFFER_SIZE = 262_144 // 256 KB
-        private const val MAX_OPEN_RANGE_CHUNK_BYTES = 4L * 1024L * 1024L // 4 MB
+        private const val STREAM_BUFFER_SIZE = 1_048_576 // 1 MB
+        private const val CACHE_BLOCK_SIZE = 1_048_576 // blocos alinhados de 1 MB
+        private const val MAX_CACHE_BLOCKS = 16 // até 16 MB em RAM por sessão
+        private const val MAX_POOLED_BUFFERS = 4
+        private const val MAX_OPEN_RANGE_CHUNK_BYTES = Long.MAX_VALUE // sem corte artificial em 4 MB
         private const val CLIENT_TIMEOUT_MS = 15_000
         private const val MAX_HEADERS = 128
-        private const val MAX_KEEP_ALIVE_REQUESTS = 100
 
         internal data class ByteRange(val start: Long, val end: Long)
 
