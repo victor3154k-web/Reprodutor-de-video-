@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dynamic color accent on Android 12+ (Dark) -->
+    <color name="accent_primary">@android:color/system_accent1_300</color>
+    <color name="accent_primary_pressed">@android:color/system_accent1_400</color>
+    <color name="accent_soft">#33FFFFFF</color>
+    <color name="text_on_accent">@android:color/system_accent1_900</color>
+</resources>

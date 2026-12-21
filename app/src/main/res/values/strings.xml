@@ -1,21 +1,185 @@
 <resources>
     <string name="app_name">MediaDoc Player</string>
-    <string name="empty_title">Reprodutor Multi-Motor</string>
-    <string name="empty_subtitle">Escolha o motor de reprodução, abra um vídeo ou reproduza vários ao mesmo tempo em Multi-PiP.</string>
+
+    <!-- Tabs de navegação inferior -->
+    <string name="nav_videos">Vídeos</string>
+    <string name="nav_folders">Pastas</string>
+    <string name="nav_favorites">Favoritos</string>
+
+    <!-- Cabeçalhos e ações da Biblioteca -->
+    <string name="search_hint">Buscar vídeos…</string>
+    <string name="cd_search">Buscar vídeos</string>
+    <string name="cd_sort">Ordenar vídeos</string>
+    <string name="cd_view_mode">Alternar entre grade e lista</string>
+    <string name="cd_settings">Abrir configurações</string>
+    <string name="cd_add_video">Abrir vídeo externo ou Multi-PiP</string>
+    <string name="cd_close_search">Fechar busca</string>
+    <string name="cd_clear_search">Limpar texto da busca</string>
+    <string name="cd_select_all">Selecionar todos</string>
+    <string name="cd_cancel_selection">Cancelar seleção</string>
+    <string name="cd_favorite_toggle">Favoritar ou remover dos favoritos</string>
+    <string name="selected_count_format">%1$d selecionados</string>
+    <string name="selected_one">1 selecionado</string>
+    <string name="selection_play">Reproduzir</string>
+    <string name="selection_pip">Abrir em PiP</string>
+    <string name="selection_favorite">Favoritar</string>
+    <string name="action_select">Selecionar</string>
+    <string name="action_open_file">Abrir arquivo</string>
+    <string name="action_multi_pip">Multi-PiP</string>
+    <string name="action_more_options">Mais opções</string>
+
+    <!-- Seções de Favoritos e Histórico -->
+    <string name="section_continue_watching">Continuar assistindo</string>
+    <string name="section_recent_history">Histórico recente</string>
+    <string name="section_favorites">Favoritos</string>
+    <string name="action_clear_history">Limpar</string>
+    <string name="resume_badge_format">Continuar de %1$s</string>
+    <string name="favorites_empty_title">Nenhum favorito ainda</string>
+    <string name="favorites_empty_desc">Toque na estrela de qualquer vídeo para encontrá-lo aqui rapidamente. Seu histórico recente também aparecerá nesta aba.</string>
+    <string name="favorites_empty_cta">Explorar vídeos</string>
+
+    <!-- Biblioteca vazia / permissões -->
+    <string name="empty_title">Nenhum vídeo encontrado</string>
+    <string name="empty_subtitle">Adicione vídeos ao aparelho ou permita acesso aos arquivos para ver sua biblioteca organizada automaticamente.</string>
+    <string name="library_no_results_title">Nenhum resultado</string>
+    <string name="library_no_results_desc">Tente buscar por outro nome ou limpe o filtro atual.</string>
+    <string name="library_permission_title">Acesso aos seus vídeos</string>
+    <string name="library_permission_desc">Para listar automaticamente seus vídeos, miniaturas e pastas do aparelho, conceda permissão de acesso aos arquivos. Você também pode abrir arquivos manualmente.</string>
+    <string name="library_permission_cta">Permitir acesso</string>
+    <string name="library_permission_secondary">Abrir arquivo</string>
+    <string name="library_scanning">Carregando vídeos…</string>
+    <string name="videos_count_format">%1$d vídeo</string>
+    <string name="videos_count_plural">%1$d vídeos</string>
+    <string name="folder_video_count_format">%1$d vídeo</string>
+    <string name="folder_video_count_plural">%1$d vídeos</string>
+    <string name="duration_unknown">--:--</string>
+
+    <!-- Motores de reprodução (fora da tela inicial, dentro de Configurações / Bottom Sheet) -->
     <string name="section_engine">Motor de reprodução</string>
+    <string name="engine_auto_title">Motor automático</string>
+    <string name="engine_auto_desc">Escolhe hardware nativo por padrão e alterna automaticamente para software em vídeos 2K.</string>
+    <string name="engine_auto_short">Automático</string>
 
-    <string name="engine_hw_title">ExoPlayer (Hardware Nativo)</string>
-    <string name="engine_hw_desc">Decodificação nativa por hardware, máxima eficiência energética.</string>
-    <string name="engine_hw_short">HW Nativo</string>
+    <string name="engine_hw_title">Hardware nativo</string>
+    <string name="engine_hw_desc">Decodificação nativa por hardware para menor consumo de bateria.</string>
+    <string name="engine_hw_short">Hardware</string>
 
-    <string name="engine_ffmpeg_title">ExoPlayer + FFmpeg (Software 2K)</string>
-    <string name="engine_ffmpeg_desc">Prioriza extensão FFmpeg e fallback para vídeos 2K, AV1 e VP9 pesados.</string>
+    <string name="engine_ffmpeg_title">FFmpeg (Software)</string>
+    <string name="engine_ffmpeg_desc">Maior compatibilidade para AV1, VP9, MKV e codecs avançados.</string>
     <string name="engine_ffmpeg_short">FFmpeg</string>
 
-    <string name="engine_chrome_title">Chrome (IntentDispatcher / Content)</string>
-    <string name="engine_chrome_desc">Abre content:// direto no Chrome (zero cópia) com fallback HTTP local.</string>
+    <string name="engine_chrome_title">Chrome</string>
+    <string name="engine_chrome_desc">Abre via IntentDispatcher/Content com fallback HTTP Range 206 local.</string>
     <string name="engine_chrome_short">Chrome</string>
 
+    <string name="engine_software_title">Compatibilidade (Software)</string>
+    <string name="engine_software_desc">Força decodificadores por software com parâmetros relaxados para vídeos pesados.</string>
+    <string name="engine_software_short">Compatibilidade</string>
+
+    <!-- Ordenação -->
+    <string name="sort_title">Ordenar vídeos</string>
+    <string name="sort_date_desc">Mais recentes</string>
+    <string name="sort_date_asc">Mais antigos</string>
+    <string name="sort_name_asc">Nome (A–Z)</string>
+    <string name="sort_name_desc">Nome (Z–A)</string>
+    <string name="sort_duration_desc">Maior duração</string>
+    <string name="sort_size_desc">Maior tamanho</string>
+
+    <!-- Configurações & Diagnóstico -->
+    <string name="settings_title">Configurações</string>
+    <string name="settings_section_playback">Reprodução</string>
+    <string name="settings_section_advanced">Diagnóstico e avançado</string>
+    <string name="settings_section_permissions">Permissões</string>
+    <string name="settings_section_about">Sobre</string>
+    <string name="settings_engine_label">Motor padrão</string>
+    <string name="settings_resume_label">Continuar de onde parei</string>
+    <string name="settings_resume_desc">Salva automaticamente a última posição assistida.</string>
+    <string name="settings_advanced_engines_label">Mostrar motores avançados</string>
+    <string name="settings_advanced_engines_desc">Exibe Hardware, FFmpeg, Chrome e Compatibilidade no painel do player.</string>
+    <string name="settings_loop_default_label">Repetição padrão</string>
+    <string name="settings_loop_default_desc">Ativa o loop automaticamente ao abrir um vídeo.</string>
+    <string name="settings_overlay_label">Sobrepor a outros apps</string>
+    <string name="settings_overlay_granted">Permitido · Multi-PiP em segundo plano ativo</string>
+    <string name="settings_overlay_needed">Toque para permitir janelas PiP sobre outros apps</string>
+    <string name="settings_storage_label">Acesso a todos os arquivos</string>
+    <string name="settings_storage_granted">Permitido · Todas as pastas acessíveis</string>
+    <string name="settings_storage_needed">Toque para liberar pastas ocultas e detecção binária</string>
+    <string name="settings_notif_label">Notificações do PiP</string>
+    <string name="settings_notif_granted">Permitido</string>
+    <string name="settings_notif_needed">Toque para ativar controles na barra de notificações</string>
+    <string name="settings_diag_label">Diagnóstico do servidor e codecs</string>
+    <string name="settings_diag_desc">HTTP local Range 206 · Fallback 2K automático · Detecção binária</string>
+    <string name="diag_title">Diagnóstico</string>
+    <string name="diag_summary_format">Versão: %1$s\nMotor ativo: %2$s\nMotores avançados: %3$s\nJanelas PiP abertas: %4$d\nPermissão de arquivos: %5$s\nPermissão de sobreposição: %6$s\nAndroid SDK: %7$d</string>
+    <string name="status_yes">Ativado</string>
+    <string name="status_no">Desativado</string>
+    <string name="status_granted">Concedida</string>
+    <string name="status_pending">Pendente</string>
+
+    <!-- Player -->
+    <string name="cd_player_back">Voltar para a biblioteca</string>
+    <string name="cd_player_play_pause">Reproduzir ou pausar</string>
+    <string name="cd_player_prev">Vídeo anterior</string>
+    <string name="cd_player_next">Próximo vídeo</string>
+    <string name="cd_player_rewind">Retroceder 10 segundos</string>
+    <string name="cd_player_forward">Avançar 10 segundos</string>
+    <string name="cd_player_lock">Bloquear ou desbloquear controles da tela</string>
+    <string name="cd_player_more">Mais controles do vídeo</string>
+    <string name="cd_player_aspect">Alterar proporção de tela</string>
+    <string name="cd_player_rotate">Girar orientação da tela</string>
+    <string name="cd_player_speed">Velocidade de reprodução</string>
+    <string name="cd_player_subtitles">Configurações de legenda</string>
+    <string name="cd_player_audio">Selecionar faixa de áudio</string>
+    <string name="cd_player_ab">Repetição A-B</string>
+    <string name="cd_player_info">Informações do vídeo</string>
+    <string name="player_locked_toast">Controles bloqueados</string>
+    <string name="player_unlocked_toast">Controles desbloqueados</string>
+    <string name="player_brightness_format">Brilho %1$d%%</string>
+    <string name="player_volume_format">Volume %1$d%%</string>
+    <string name="player_seek_delta_plus">+%1$ds</string>
+    <string name="player_seek_delta_minus">-%1$ds</string>
+    <string name="ab_set_a">Ponto A definido: %1$s</string>
+    <string name="ab_set_b">Repetição A-B ativa: %1$s – %2$s</string>
+    <string name="ab_cleared">Repetição A-B desativada</string>
+    <string name="ab_label_off">A-B</string>
+    <string name="ab_label_a">A: %1$s</string>
+    <string name="ab_label_active">A–B</string>
+
+    <!-- Bottom sheets do player -->
+    <string name="sheet_more_title">Opções de reprodução</string>
+    <string name="sheet_speed_title">Velocidade de reprodução</string>
+    <string name="sheet_aspect_title">Proporção e zoom</string>
+    <string name="sheet_rotation_title">Rotação da tela</string>
+    <string name="sheet_loop_title">Repetição</string>
+    <string name="sheet_pip_title">Modo PiP</string>
+    <string name="sheet_subtitles_title">Legendas</string>
+    <string name="sheet_audio_title">Faixa de áudio</string>
+    <string name="sheet_info_title">Informações do vídeo</string>
+    <string name="sheet_engine_title">Motor de reprodução</string>
+    <string name="aspect_fit">Ajustar</string>
+    <string name="aspect_fill">Preencher (Zoom)</string>
+    <string name="aspect_stretch">Esticar</string>
+    <string name="rotation_auto">Automático</string>
+    <string name="rotation_landscape">Paisagem</string>
+    <string name="rotation_portrait">Retrato</string>
+    <string name="loop_mode_off">Desativado</string>
+    <string name="loop_mode_one">Repetir este vídeo</string>
+    <string name="loop_mode_ab">Repetição A-B</string>
+    <string name="pip_mode_current">Destacar vídeo atual</string>
+    <string name="pip_mode_add">Adicionar vários vídeos (Multi-PiP)</string>
+    <string name="pip_mode_close_all">Fechar todas as janelas (%1$d)</string>
+    <string name="track_off">Desativado</string>
+    <string name="track_default">Padrão</string>
+    <string name="track_none_found">Nenhuma faixa adicional encontrada neste vídeo.</string>
+    <string name="info_name">Arquivo</string>
+    <string name="info_format">Formato / Binário</string>
+    <string name="info_resolution">Resolução</string>
+    <string name="info_duration">Duração</string>
+    <string name="info_size">Tamanho</string>
+    <string name="info_path">Caminho</string>
+    <string name="info_engine">Motor atual</string>
+
+    <!-- Textos legados preservados -->
     <string name="select_video">Selecionar vídeo</string>
     <string name="open_multi_pip">Abrir Multi-PiP</string>
     <string name="float_current_pip">Destacar PiP</string>
@@ -25,7 +189,7 @@
     <string name="loop_on">Loop: ON</string>
     <string name="loop_off">Loop: OFF</string>
     <string name="pip_window_label">PiP</string>
-    <string name="pip_window_label_numbered">PiP #%1$d</string>
+    <string name="pip_window_label_numbered">PiP %1$d</string>
 
     <string name="cd_app_emblem">Ícone do reprodutor de vídeo</string>
     <string name="cd_select_video">Abrir seletor de vídeos do dispositivo</string>
@@ -41,61 +205,64 @@
     <string name="cd_pip_play_pause">Reproduzir ou pausar esta janela</string>
     <string name="cd_pip_loop">Alternar repetição desta janela</string>
     <string name="cd_pip_close">Fechar esta janela PiP</string>
+    <string name="cd_pip_open_player">Abrir vídeo no player principal</string>
     <string name="cd_pip_resize">Arraste para redimensionar a janela PiP</string>
 
-    <string name="toast_loop_enabled">Loop ativado (ExoPlayer)</string>
+    <string name="toast_loop_enabled">Loop ativado</string>
     <string name="toast_loop_disabled">Loop desativado</string>
-    <string name="toast_engine_hw">ExoPlayer (Hardware Nativo)</string>
-    <string name="toast_engine_ffmpeg">ExoPlayer + FFmpeg (Preferencial)</string>
-    <string name="toast_chrome_content">Abrindo direto no Chrome (Content URI)…</string>
+    <string name="toast_engine_auto">Motor automático ativado</string>
+    <string name="toast_engine_hw">Hardware nativo ativado</string>
+    <string name="toast_engine_ffmpeg">FFmpeg ativado</string>
+    <string name="toast_engine_sw">Modo compatibilidade (software) ativado</string>
+    <string name="toast_chrome_content">Abrindo direto no Chrome…</string>
     <string name="toast_chrome_launched">Abrindo no Chrome Custom Tabs…</string>
     <string name="toast_chrome_fallback">Custom Tabs indisponível; abrindo no navegador padrão.</string>
     <string name="toast_pip_added">Vídeo aberto em janela PiP flutuante</string>
     <string name="toast_multi_pip_added">%1$d janelas PiP abertas</string>
-    <string name="toast_binary_detected">Vídeo identificado por binário: %1$s</string>
-    <string name="toast_binary_unrecognized">Assinatura de vídeo não reconhecida; tentando reproduzir…</string>
-    <string name="toast_sw_fallback_auto">Alternado para decodificador de software (2K) automaticamente.</string>
+    <string name="toast_binary_detected">Vídeo identificado: %1$s</string>
+    <string name="toast_binary_unrecognized">Formato não reconhecido; tentando reproduzir…</string>
+    <string name="toast_sw_fallback_auto">Alternado para decodificador de software automaticamente.</string>
     <string name="error_no_video_uri">Não foi possível abrir o vídeo selecionado.</string>
     <string name="error_picker_unavailable">Seletor de mídia indisponível neste dispositivo.</string>
     <string name="error_external_manager_unavailable">Nenhum gerenciador de arquivos compatível encontrado.</string>
     <string name="error_server_failed">Falha ao iniciar o servidor HTTP local.</string>
     <string name="error_playback_failed">Falha ao reproduzir vídeo: %1$s</string>
-    <string name="error_codec_exhausted">O aparelho atingiu o limite para reproduzir estes vídeos 2K ao mesmo tempo.</string>
+    <string name="error_codec_exhausted">O aparelho atingiu o limite para reproduzir estes vídeos ao mesmo tempo.</string>
 
     <string name="open_file_manager">Gerenciador</string>
     <string name="open_external_managers">Outros apps</string>
     <string name="chooser_external_manager">Abrir com gerenciador de arquivos</string>
     <string name="app_version_format">Versão %1$s</string>
 
-    <string name="fm_title">Gerenciador Embutido</string>
-    <string name="fm_subtitle_default">Acesso total ao armazenamento · detecção por binários</string>
+    <string name="fm_title">Pastas</string>
+    <string name="fm_subtitle_default">Armazenamento interno · detecção por binários</string>
     <string name="fm_shortcut_root">Armazenamento</string>
     <string name="fm_pick_folder">Pasta</string>
     <string name="fm_pick_folder_cta">Escolher pasta</string>
-    <string name="fm_filter_videos_only">Vídeos (binário)</string>
+    <string name="fm_filter_videos_only">Vídeos</string>
     <string name="fm_filter_all_files">Todos arquivos</string>
     <string name="fm_external_managers">Outros apps</string>
-    <string name="fm_scanning_binary">Analisando binários dos arquivos…</string>
-    <string name="fm_summary_format">%1$d pastas · %2$d vídeos · %3$s</string>
+    <string name="fm_scanning_binary">Analisando arquivos…</string>
+    <string name="fm_summary_format">%1$d pastas · %2$d vídeos</string>
     <string name="fm_folder_label">Pasta</string>
     <string name="fm_parent_folder_label">Voltar para a pasta anterior</string>
-    <string name="fm_unknown_file">Arquivo não identificado como vídeo</string>
+    <string name="fm_unknown_file">Arquivo</string>
     <string name="fm_badge_binary_disguised">%1$s · BIN</string>
     <string name="fm_permission_title">Acesso a todos os arquivos</string>
-    <string name="fm_permission_desc">Conceda permissão para o gerenciador embutido navegar em todas as pastas do celular e identificar vídeos pelos binários, mesmo sem extensão .mp4.</string>
-    <string name="fm_permission_cta">Conceder acesso total</string>
-    <string name="fm_empty_folder_title">Nenhum item encontrado</string>
-    <string name="fm_empty_folder_videos_desc">Nenhum vídeo com assinatura binária conhecida nesta pasta. Alterne para "Todos arquivos" ou abra outra pasta.</string>
+    <string name="fm_permission_desc">Conceda permissão para navegar em todas as pastas do celular — incluindo Android/media — e identificar vídeos mesmo sem extensão .mp4.</string>
+    <string name="fm_permission_cta">Permitir acesso</string>
+    <string name="fm_empty_folder_title">Pasta sem vídeos</string>
+    <string name="fm_empty_folder_videos_desc">Nenhum vídeo foi encontrado nesta pasta. Toque em "Todos arquivos" para ver outros itens ou navegue para outra pasta.</string>
     <string name="fm_empty_folder_all_desc">Esta pasta está vazia.</string>
 
     <string name="cd_open_file_manager">Abrir gerenciador de arquivos embutido</string>
     <string name="cd_open_external_managers">Abrir outro gerenciador de arquivos instalado</string>
-    <string name="cd_fm_back">Voltar uma pasta ou fechar o gerenciador</string>
-    <string name="cd_fm_refresh">Atualizar pasta e reanalisar binários</string>
-    <string name="cd_fm_close">Fechar gerenciador embutido</string>
+    <string name="cd_fm_back">Voltar uma pasta</string>
+    <string name="cd_fm_refresh">Atualizar pasta</string>
+    <string name="cd_fm_close">Fechar gerenciador</string>
     <string name="cd_fm_pick_folder">Escolher pasta para explorar</string>
     <string name="cd_fm_grant_permission">Conceder permissão de acesso a todos os arquivos</string>
-    <string name="cd_fm_filter_binary">Alternar filtro entre vídeos por binário e todos os arquivos</string>
+    <string name="cd_fm_filter_binary">Alternar filtro entre vídeos e todos os arquivos</string>
     <string name="cd_fm_open_in_pip">Abrir vídeo em janela PiP flutuante</string>
 
     <string name="pip_notif_channel_name">Janelas Multi-PiP em segundo plano</string>
@@ -104,27 +271,33 @@
     <string name="pip_notif_text">Toque para voltar ao app ou feche todas as janelas.</string>
     <string name="pip_notif_action_close">Fechar todos</string>
     <string name="toast_overlay_permission_needed">Ative "Sobrepor a outros apps" para manter os PiPs em segundo plano.</string>
-    <string name="toast_overlay_granted">Permissão de sobreposição ativada! Multi-PiP pronto em segundo plano.</string>
-    <string name="overlay_banner_title">Ativar sobrepor outros apps</string>
-    <string name="overlay_banner_desc">Toque para liberar janelas Multi-PiP em segundo plano.</string>
+    <string name="toast_overlay_granted">Permissão de sobreposição ativada.</string>
+    <string name="overlay_banner_title">Sobrepor a outros apps</string>
+    <string name="overlay_banner_desc">Permite janelas Multi-PiP mesmo fora do aplicativo.</string>
     <string name="cd_enable_overlay">Abrir configurações para ativar sobrepor a outros apps</string>
     <string name="overlay_dialog_title">Sobrepor a outros apps</string>
-    <string name="overlay_dialog_desc">Para manter várias janelas PiP abertas mesmo quando você sair do aplicativo, ative a permissão "Sobrepor a outros apps" nas configurações do Android.</string>
-    <string name="overlay_dialog_allow">Ativar agora</string>
+    <string name="overlay_dialog_desc">Para manter várias janelas PiP abertas mesmo quando você sair do aplicativo, ative a permissão nas configurações do Android.</string>
+    <string name="overlay_dialog_allow">Permitir agora</string>
     <string name="overlay_dialog_later">Agora não</string>
 
-    <string name="source_title_single">Selecionar vídeo</string>
-    <string name="source_subtitle_single">Escolha de onde deseja abrir o vídeo.</string>
+    <string name="notif_dialog_title">Notificações de reprodução</string>
+    <string name="notif_dialog_desc">Permite exibir um controle discreto na barra de notificações para fechar facilmente janelas PiP em segundo plano.</string>
+
+    <string name="source_title_single">Abrir vídeo</string>
+    <string name="source_subtitle_single">Escolha de onde deseja selecionar o vídeo.</string>
     <string name="source_title_multi_pip">Abrir em Multi-PiP</string>
-    <string name="source_subtitle_multi_pip">Escolha de onde abrir um ou vários vídeos flutuantes.</string>
+    <string name="source_subtitle_multi_pip">Escolha um ou vários vídeos para reproduzir flutuando.</string>
     <string name="source_gallery_title">Galeria / Mídia</string>
     <string name="source_gallery_desc_single">Seletor rápido de vídeos do aparelho.</string>
     <string name="source_gallery_desc_multi">Selecione vários vídeos ao mesmo tempo.</string>
-    <string name="source_embedded_title">Gerenciador embutido</string>
+    <string name="source_embedded_title">Explorar pastas</string>
     <string name="source_embedded_desc">Navega por todas as pastas e identifica vídeos pelos binários.</string>
     <string name="source_external_title">Outros apps</string>
-    <string name="source_external_desc_single">Abrir em outro gerenciador de arquivos (aceita qualquer extensão).</string>
+    <string name="source_external_desc_single">Abrir em outro gerenciador de arquivos.</string>
     <string name="source_external_desc_multi">Selecionar um ou vários arquivos em outro gerenciador.</string>
     <string name="cd_chooser_close">Fechar seletor de origem</string>
     <string name="cd_source_gallery">Abrir vídeos pela galeria do dispositivo</string>
+    <string name="close">Fechar</string>
+    <string name="cancel">Cancelar</string>
+    <string name="ok">OK</string>
 </resources>

@@ -1,18 +1,55 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="cinema_black">#FF000000</color>
-    <color name="obsidian_bg">#FF090C14</color>
-    <color name="surface_elevated">#FF131B2E</color>
-    <color name="surface_pill">#CC111827</color>
-    <color name="pill_stroke">#33E2E8F0</color>
-    <color name="accent_cyan">#FF38BDF8</color>
-    <color name="accent_cyan_pressed">#FF0EA5E9</color>
-    <color name="accent_blue">#FF2563EB</color>
-    <color name="text_primary">#FFF8FAFC</color>
-    <color name="text_secondary">#FF94A3B8</color>
-    <color name="text_on_accent">#FF06131F</color>
+    <!-- One UI 6/7 Light Palette -->
+    <color name="bg_screen">#FFF4F5F7</color>
+    <color name="surface_card">#FFFFFFFF</color>
+    <color name="surface_subtle">#FFE9ECF1</color>
+    <color name="surface_bottom_nav">#FAFFFFFF</color>
+    <color name="surface_sheet">#FFFFFFFF</color>
+    <color name="stroke_subtle">#14000000</color>
+    <color name="divider_line">#18000000</color>
+
+    <color name="text_primary">#FF0E1116</color>
+    <color name="text_secondary">#FF5D6673</color>
+    <color name="text_tertiary">#FF8B93A1</color>
+
+    <!-- Single refined Samsung One UI Blue accent -->
+    <color name="accent_primary">#FF1B6EF3</color>
+    <color name="accent_primary_pressed">#FF1458C4</color>
+    <color name="accent_soft">#1C1B6EF3</color>
+    <color name="text_on_accent">#FFFFFFFF</color>
+    <color name="danger_red">#FFD93025</color>
+
+    <!-- Dedicated dark surfaces for video player & floating PiP -->
+    <color name="player_black">#FF000000</color>
+    <color name="player_surface">#FF14161B</color>
+    <color name="player_control_bg">#B316181E</color>
+    <color name="player_control_stroke">#2EFFFFFF</color>
+    <color name="player_text_primary">#FFFFFFFF</color>
+    <color name="player_text_secondary">#CCFFFFFF</color>
+    <color name="player_pill_active_bg">#334D8DFF</color>
+    <color name="duration_badge_bg">#B8000000</color>
+    <color name="thumb_placeholder_bg">#FFE2E6EC</color>
+    <color name="thumb_selected_overlay">#401B6EF3</color>
+
+    <color name="ripple_surface">#18000000</color>
     <color name="ripple_light">#33FFFFFF</color>
     <color name="ripple_dark">#22000000</color>
+    <color name="scrim_overlay">#73000000</color>
+    <color name="sheet_handle">#3D000000</color>
+    <color name="status_bar_bg">#FFF4F5F7</color>
+    <color name="nav_bar_bg">#FAFFFFFF</color>
+
     <color name="white">#FFFFFFFF</color>
     <color name="black">#FF000000</color>
+
+    <!-- Legacy semantic aliases mapped to One UI tokens -->
+    <color name="cinema_black">@color/player_black</color>
+    <color name="obsidian_bg">@color/bg_screen</color>
+    <color name="surface_elevated">@color/surface_card</color>
+    <color name="surface_pill">@color/surface_subtle</color>
+    <color name="pill_stroke">@color/stroke_subtle</color>
+    <color name="accent_cyan">@color/accent_primary</color>
+    <color name="accent_cyan_pressed">@color/accent_primary_pressed</color>
+    <color name="accent_blue">@color/accent_primary</color>
 </resources>

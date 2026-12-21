@@ -1,54 +1,106 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Janela flutuante individual do Multi-PiP.
-    Usa texture_view no PlayerView para permitir sobreposição correta (Z-order),
-    cantos arredondados e redimensionamento suave sem artefatos de SurfaceView.
+    Janela flutuante Multi-PiP modernizada (estética One UI 6/7):
+    fundo escuro neutro, cantos arredondados de 20dp, borda fina de foco,
+    botões discretos de abrir no player e fechar, e barra inferior mínima.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/pipWindowRoot"
-    android:layout_width="260dp"
+    android:layout_width="272dp"
     android:layout_height="196dp"
     android:background="@drawable/bg_pip_window"
     android:clipChildren="true"
     android:clipToOutline="true"
-    android:elevation="12dp">
+    android:elevation="16dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- Barra superior de arraste com botões de 48dp -->
+        <!-- Área principal de vídeo -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="@color/player_black">
+
+            <androidx.media3.ui.PlayerView
+                android:id="@+id/pipPlayerView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/player_black"
+                app:resize_mode="fit"
+                app:show_buffering="when_playing"
+                app:surface_type="texture_view"
+                app:use_controller="false" />
+
+            <!-- Barra superior minimalista flutuante (arraste + expandir + fechar) -->
+            <LinearLayout
+                android:id="@+id/pipHeaderBar"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_gravity="top"
+                android:background="@drawable/bg_player_top_scrim"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingEnd="2dp">
+
+                <View
+                    android:id="@+id/pipActiveDot"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:background="@drawable/bg_nav_active_pill"
+                    android:backgroundTint="@color/accent_primary" />
+
+                <TextView
+                    android:id="@+id/tvPipTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/pip_window_label"
+                    android:textColor="@color/player_text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <ImageButton
+                    android:id="@+id/btnPipOpenPlayer"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_pip_open_player"
+                    android:padding="14dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_open_in_full"
+                    android:tint="@color/player_text_primary" />
+
+                <ImageButton
+                    android:id="@+id/btnPipClose"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_pip_close"
+                    android:padding="14dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_close"
+                    android:tint="@color/player_text_primary" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Barra inferior mínima com controles essenciais e alça de redimensionamento -->
         <LinearLayout
-            android:id="@+id/pipHeaderBar"
             android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:background="#E60B1020"
+            android:background="@color/player_surface"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/tvPipTitle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="@string/pip_window_label"
-                android:textColor="@color/text_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <ImageButton
-                android:id="@+id/btnPipMute"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/cd_pip_mute"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_volume_on" />
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingEnd="2dp">
 
             <ImageButton
                 android:id="@+id/btnPipPlayPause"
@@ -56,8 +108,21 @@
                 android:layout_height="48dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_pip_play_pause"
+                android:padding="13dp"
                 android:scaleType="centerInside"
-                android:src="@drawable/ic_pause" />
+                android:src="@drawable/ic_pause"
+                android:tint="@color/player_text_primary" />
+
+            <ImageButton
+                android:id="@+id/btnPipMute"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cd_pip_mute"
+                android:padding="13dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_volume_on"
+                android:tint="@color/player_text_primary" />
 
             <ImageButton
                 android:id="@+id/btnPipLoop"
@@ -65,51 +130,30 @@
                 android:layout_height="48dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_pip_loop"
+                android:padding="13dp"
                 android:scaleType="centerInside"
-                android:src="@drawable/ic_loop" />
+                android:src="@drawable/ic_loop"
+                android:tint="@color/player_text_secondary" />
 
-            <ImageButton
-                android:id="@+id/btnPipClose"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/cd_pip_close"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_close" />
-        </LinearLayout>
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
 
-        <!-- Área de vídeo + alça de redimensionamento no canto inferior direito -->
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:background="@color/cinema_black">
-
-            <androidx.media3.ui.PlayerView
-                android:id="@+id/pipPlayerView"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="@color/cinema_black"
-                app:resize_mode="fit"
-                app:show_buffering="when_playing"
-                app:surface_type="texture_view"
-                app:use_controller="false" />
-
-            <!-- Alça tátil de redimensionamento (48dp x 48dp) -->
             <ImageView
                 android:id="@+id/pipResizeHandle"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                android:layout_gravity="bottom|end"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_pip_resize"
-                android:paddingStart="22dp"
-                android:paddingTop="22dp"
-                android:paddingEnd="6dp"
-                android:paddingBottom="6dp"
+                android:paddingStart="20dp"
+                android:paddingTop="20dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="10dp"
                 android:scaleType="fitXY"
-                android:src="@drawable/ic_resize_handle" />
-        </FrameLayout>
+                android:src="@drawable/ic_resize_handle"
+                android:tint="@color/player_text_secondary" />
+        </LinearLayout>
 
     </LinearLayout>
 </FrameLayout>

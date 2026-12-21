@@ -65,6 +65,7 @@ internal class EmbeddedFileManagerController(
     private val storageRoot: File = Environment.getExternalStorageDirectory()
     private var currentDirectory: File = storageRoot
     private var showVideosOnly: Boolean = true
+    private var isTabMode: Boolean = false
     private var allScannedEntries: List<FileEntry> = emptyList()
     private var scanJob: Job? = null
 
@@ -107,12 +108,24 @@ internal class EmbeddedFileManagerController(
         }
     }
 
+    fun setEmbeddedTabMode(enabled: Boolean) {
+        isTabMode = enabled
+        btnClose.visibility = if (enabled) View.GONE else View.VISIBLE
+        updateBackVisibility()
+    }
+
+    private fun updateBackVisibility() {
+        val atRoot = currentDirectory.absolutePath == storageRoot.absolutePath
+        btnBack.visibility = if (isTabMode && atRoot) View.GONE else View.VISIBLE
+    }
+
     /**
      * Abre o gerenciador embutido na raiz do armazenamento (ou recarrega se já estiver em uma pasta).
      */
     fun open() {
         rootView.visibility = View.VISIBLE
         onVisibilityChanged(true)
+        updateBackVisibility()
         if (!hasAllFilesAccess()) {
             showPermissionRequiredState()
             return
@@ -151,6 +164,7 @@ internal class EmbeddedFileManagerController(
             reloadCurrentFolder()
             return true
         }
+        if (isTabMode) return false
         close()
         return true
     }
@@ -209,8 +223,9 @@ internal class EmbeddedFileManagerController(
 
         val dir = currentDirectory
         scanJob?.cancel()
+        updateBackVisibility()
         tvTitle.text = if (dir.absolutePath == storageRoot.absolutePath) {
-            context.getString(R.string.fm_shortcut_root)
+            context.getString(R.string.fm_title)
         } else {
             dir.name.ifBlank { dir.absolutePath }
         }
@@ -259,6 +274,7 @@ internal class EmbeddedFileManagerController(
 
         for (child in children) {
             if (child.isDirectory) {
+                val quickVideoCount = countVideosQuick(child)
                 folders.add(
                     FileEntry(
                         file = child,
@@ -268,7 +284,8 @@ internal class EmbeddedFileManagerController(
                         isParentLink = false,
                         sizeBytes = -1L,
                         detectedVideo = null,
-                        isDisguisedVideo = false
+                        isDisguisedVideo = false,
+                        videoCount = quickVideoCount
                     )
                 )
             } else if (child.isFile) {
@@ -310,8 +327,7 @@ internal class EmbeddedFileManagerController(
         tvSubtitle.text = context.getString(
             R.string.fm_summary_format,
             folderCount,
-            videoCount,
-            currentDirectory.absolutePath
+            videoCount
         )
 
         if (visible.isEmpty()) {
@@ -369,6 +385,21 @@ internal class EmbeddedFileManagerController(
         onOpenVideo(entry.uri, entry.detectedVideo?.mimeType, entry.name)
     }
 
+    private fun countVideosQuick(dir: File): Int {
+        val children = runCatching { dir.listFiles() }.getOrNull() ?: return 0
+        var count = 0
+        for (item in children) {
+            if (!item.isFile || item.length() <= 0L) continue
+            val ext = item.extension.lowercase(Locale.ROOT)
+            if (ext in KNOWN_VIDEO_EXTENSIONS) {
+                count++
+            } else if (count < 50 && VideoSignatureDetector.detect(item) != null) {
+                count++
+            }
+        }
+        return count
+    }
+
     internal data class FileEntry(
         val file: File,
         val uri: Uri,
@@ -377,7 +408,8 @@ internal class EmbeddedFileManagerController(
         val isParentLink: Boolean,
         val sizeBytes: Long,
         val detectedVideo: VideoSignatureDetector.DetectedVideo?,
-        val isDisguisedVideo: Boolean
+        val isDisguisedVideo: Boolean,
+        val videoCount: Int = 0
     )
 
     private class FileEntryAdapter(
@@ -429,9 +461,15 @@ internal class EmbeddedFileManagerController(
                 }
                 entry.isDirectory -> {
                     holder.icon.setImageResource(R.drawable.ic_folder)
-                    holder.icon.setColorFilter(ContextCompat.getColor(context, R.color.accent_cyan))
+                    holder.icon.setColorFilter(ContextCompat.getColor(context, R.color.accent_primary))
                     holder.badge.visibility = View.GONE
-                    holder.meta.text = context.getString(R.string.fm_folder_label)
+                    holder.meta.text = if (entry.videoCount == 1) {
+                        context.getString(R.string.folder_video_count_format, 1)
+                    } else if (entry.videoCount > 1) {
+                        context.getString(R.string.folder_video_count_plural, entry.videoCount)
+                    } else {
+                        context.getString(R.string.fm_folder_label)
+                    }
                     holder.btnPip.visibility = View.GONE
                 }
                 entry.detectedVideo != null -> {
@@ -487,5 +525,8 @@ internal class EmbeddedFileManagerController(
 
     companion object {
         private const val TAG = "EmbeddedFileManager"
+        private val KNOWN_VIDEO_EXTENSIONS = setOf(
+            "mp4", "m4v", "mkv", "webm", "mov", "3gp", "avi", "flv", "wmv", "ts", "m2ts", "ogv", "mpg", "mpeg"
+        )
     }
 }

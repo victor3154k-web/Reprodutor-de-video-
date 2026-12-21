@@ -35,7 +35,8 @@ import androidx.media3.ui.PlayerView
 internal class MultiPipManager(
     private val context: Context,
     private val container: FrameLayout,
-    private val onWindowCountChanged: (Int) -> Unit
+    private val onWindowCountChanged: (Int) -> Unit,
+    private val onOpenInPlayer: ((uri: Uri, mimeType: String?, positionMs: Long) -> Unit)? = null
 ) {
     private val windows = mutableListOf<PipWindowEntry>()
     private var nextWindowId = 1
@@ -91,6 +92,8 @@ internal class MultiPipManager(
         val windowView = inflater.inflate(R.layout.item_pip_window, container, false) as FrameLayout
 
         val tvTitle = windowView.findViewById<TextView>(R.id.tvPipTitle)
+        val activeDot = windowView.findViewById<View>(R.id.pipActiveDot)
+        val btnOpenPlayer = windowView.findViewById<ImageButton>(R.id.btnPipOpenPlayer)
         val btnMute = windowView.findViewById<ImageButton>(R.id.btnPipMute)
         val btnPlayPause = windowView.findViewById<ImageButton>(R.id.btnPipPlayPause)
         val btnLoop = windowView.findViewById<ImageButton>(R.id.btnPipLoop)
@@ -115,9 +118,12 @@ internal class MultiPipManager(
         val entry = PipWindowEntry(
             id = windowNumber,
             view = windowView,
+            activeDot = activeDot,
             player = player,
             playerView = playerView,
             mediaItem = mediaItem,
+            sourceUri = uri,
+            sourceMimeType = mimeType,
             decoderMode = initialMode,
             btnPlayPause = btnPlayPause,
             isMuted = startMuted,
@@ -157,6 +163,12 @@ internal class MultiPipManager(
             entry.player.repeatMode =
                 if (entry.isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             updateLoopIcon(btnLoop, entry.isLooping)
+        }
+
+        btnOpenPlayer.setOnClickListener {
+            val pos = entry.player.currentPosition.coerceAtLeast(0L)
+            removeWindow(entry)
+            onOpenInPlayer?.invoke(entry.sourceUri, entry.sourceMimeType, pos)
         }
 
         btnClose.setOnClickListener {
@@ -294,10 +306,16 @@ internal class MultiPipManager(
     }
 
     private fun bringToFront(target: PipWindowEntry) {
+        val activeColor = ContextCompat.getColor(context, R.color.accent_primary)
+        val inactiveColor = ContextCompat.getColor(context, R.color.player_text_secondary)
         target.view.bringToFront()
         windows.forEach { entry ->
+            val focused = entry === target
             entry.view.setBackgroundResource(
-                if (entry === target) R.drawable.bg_pip_window_focused else R.drawable.bg_pip_window
+                if (focused) R.drawable.bg_pip_window_focused else R.drawable.bg_pip_window
+            )
+            entry.activeDot?.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (focused) activeColor else inactiveColor
             )
         }
     }
@@ -472,7 +490,7 @@ internal class MultiPipManager(
         button.setImageResource(if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume_on)
         val color = ContextCompat.getColor(
             context,
-            if (muted) R.color.text_secondary else R.color.accent_cyan
+            if (muted) R.color.player_text_secondary else R.color.accent_primary
         )
         button.setColorFilter(color)
     }
@@ -480,7 +498,7 @@ internal class MultiPipManager(
     private fun updateLoopIcon(button: ImageButton, looping: Boolean) {
         val color = ContextCompat.getColor(
             context,
-            if (looping) R.color.accent_cyan else R.color.text_secondary
+            if (looping) R.color.accent_primary else R.color.player_text_secondary
         )
         button.setColorFilter(color)
     }
@@ -488,9 +506,12 @@ internal class MultiPipManager(
     private class PipWindowEntry(
         val id: Int,
         val view: FrameLayout,
+        val activeDot: View?,
         var player: ExoPlayer,
         val playerView: PlayerView,
         val mediaItem: MediaItem,
+        val sourceUri: Uri,
+        val sourceMimeType: String?,
         var decoderMode: AdaptivePlaybackSupport.DecoderMode,
         val btnPlayPause: ImageButton,
         var isMuted: Boolean,

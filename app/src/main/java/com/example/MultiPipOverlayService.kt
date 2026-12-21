@@ -207,6 +207,8 @@ class MultiPipOverlayService : Service() {
         val windowView = inflater.inflate(R.layout.item_pip_window, null) as FrameLayout
 
         val tvTitle = windowView.findViewById<TextView>(R.id.tvPipTitle)
+        val activeDot = windowView.findViewById<View>(R.id.pipActiveDot)
+        val btnOpenPlayer = windowView.findViewById<ImageButton>(R.id.btnPipOpenPlayer)
         val btnMute = windowView.findViewById<ImageButton>(R.id.btnPipMute)
         val btnPlayPause = windowView.findViewById<ImageButton>(R.id.btnPipPlayPause)
         val btnLoop = windowView.findViewById<ImageButton>(R.id.btnPipLoop)
@@ -257,10 +259,13 @@ class MultiPipOverlayService : Service() {
         val entry = OverlayPipEntry(
             id = windowNumber,
             view = windowView,
+            activeDot = activeDot,
             params = layoutParams,
             player = placeholderPlayer,
             playerView = playerView,
             mediaItem = mediaItem,
+            sourceUri = uri,
+            sourceMimeType = mimeType,
             decoderMode = initialMode,
             btnPlayPause = btnPlayPause,
             isMuted = startMuted,
@@ -300,6 +305,20 @@ class MultiPipOverlayService : Service() {
             entry.player.repeatMode =
                 if (entry.isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             updateLoopIcon(btnLoop, entry.isLooping)
+        }
+
+        btnOpenPlayer.setOnClickListener {
+            val pos = entry.player.currentPosition.coerceAtLeast(0L)
+            val intent = Intent(this, MainActivity::class.java).apply {
+                action = MainActivity.ACTION_OPEN_FROM_PIP
+                data = entry.sourceUri
+                putExtra(MainActivity.EXTRA_RESUME_POS_MS, pos)
+                putExtra(MainActivity.EXTRA_MIME_TYPE_HINT, entry.sourceMimeType)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            removeWindow(entry)
+            runCatching { startActivity(intent) }
         }
 
         btnClose.setOnClickListener {
@@ -441,9 +460,15 @@ class MultiPipOverlayService : Service() {
     }
 
     private fun highlightFocus(target: OverlayPipEntry) {
+        val activeColor = ContextCompat.getColor(themedContext, R.color.accent_primary)
+        val inactiveColor = ContextCompat.getColor(themedContext, R.color.player_text_secondary)
         windows.forEach { entry ->
+            val focused = entry === target
             entry.view.setBackgroundResource(
-                if (entry === target) R.drawable.bg_pip_window_focused else R.drawable.bg_pip_window
+                if (focused) R.drawable.bg_pip_window_focused else R.drawable.bg_pip_window
+            )
+            entry.activeDot?.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (focused) activeColor else inactiveColor
             )
         }
     }
@@ -601,7 +626,7 @@ class MultiPipOverlayService : Service() {
         button.setImageResource(if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume_on)
         val color = ContextCompat.getColor(
             themedContext,
-            if (muted) R.color.text_secondary else R.color.accent_cyan
+            if (muted) R.color.player_text_secondary else R.color.accent_primary
         )
         button.setColorFilter(color)
     }
@@ -609,7 +634,7 @@ class MultiPipOverlayService : Service() {
     private fun updateLoopIcon(button: ImageButton, looping: Boolean) {
         val color = ContextCompat.getColor(
             themedContext,
-            if (looping) R.color.accent_cyan else R.color.text_secondary
+            if (looping) R.color.accent_primary else R.color.player_text_secondary
         )
         button.setColorFilter(color)
     }
@@ -617,10 +642,13 @@ class MultiPipOverlayService : Service() {
     private class OverlayPipEntry(
         val id: Int,
         val view: FrameLayout,
+        val activeDot: View?,
         val params: WindowManager.LayoutParams,
         var player: ExoPlayer,
         val playerView: PlayerView,
         val mediaItem: MediaItem,
+        val sourceUri: Uri,
+        val sourceMimeType: String?,
         var decoderMode: AdaptivePlaybackSupport.DecoderMode,
         val btnPlayPause: ImageButton,
         var isMuted: Boolean,
