@@ -66,7 +66,8 @@
     <string name="app_version_format">Versão %1$s</string>
 
     <string name="fm_title">Gerenciador Embutido</string>
-    <string name="fm_subtitle_default">Detecção automática por binários (magic bytes)</string>
+    <string name="fm_subtitle_default">Acesso total ao armazenamento · detecção por binários</string>
+    <string name="fm_shortcut_root">Armazenamento</string>
     <string name="fm_pick_folder">Pasta</string>
     <string name="fm_pick_folder_cta">Escolher pasta</string>
     <string name="fm_filter_videos_only">Vídeos (binário)</string>
@@ -75,12 +76,14 @@
     <string name="fm_scanning_binary">Analisando binários dos arquivos…</string>
     <string name="fm_summary_format">%1$d pastas · %2$d vídeos · %3$s</string>
     <string name="fm_folder_label">Pasta</string>
+    <string name="fm_parent_folder_label">Voltar para a pasta anterior</string>
     <string name="fm_unknown_file">Arquivo não identificado como vídeo</string>
     <string name="fm_badge_binary_disguised">%1$s · BIN</string>
-    <string name="fm_empty_no_folder_title">Explore seus arquivos</string>
-    <string name="fm_empty_no_folder_desc">Escolha uma pasta para navegar sem permissões amplas. O app lê os binários de cada arquivo para achar vídeos mesmo sem extensão .mp4.</string>
+    <string name="fm_permission_title">Acesso a todos os arquivos</string>
+    <string name="fm_permission_desc">Conceda permissão para o gerenciador embutido navegar em todas as pastas do celular e identificar vídeos pelos binários, mesmo sem extensão .mp4.</string>
+    <string name="fm_permission_cta">Conceder acesso total</string>
     <string name="fm_empty_folder_title">Nenhum item encontrado</string>
-    <string name="fm_empty_folder_videos_desc">Nenhum vídeo com assinatura binária conhecida nesta pasta. Alterne para "Todos arquivos" ou escolha outra pasta.</string>
+    <string name="fm_empty_folder_videos_desc">Nenhum vídeo com assinatura binária conhecida nesta pasta. Alterne para "Todos arquivos" ou abra outra pasta.</string>
     <string name="fm_empty_folder_all_desc">Esta pasta está vazia.</string>
 
     <string name="cd_open_file_manager">Abrir gerenciador de arquivos embutido</string>
@@ -89,8 +92,24 @@
     <string name="cd_fm_refresh">Atualizar pasta e reanalisar binários</string>
     <string name="cd_fm_close">Fechar gerenciador embutido</string>
     <string name="cd_fm_pick_folder">Escolher pasta para explorar</string>
+    <string name="cd_fm_grant_permission">Conceder permissão de acesso a todos os arquivos</string>
     <string name="cd_fm_filter_binary">Alternar filtro entre vídeos por binário e todos os arquivos</string>
     <string name="cd_fm_open_in_pip">Abrir vídeo em janela PiP flutuante</string>
+
+    <string name="pip_notif_channel_name">Janelas Multi-PiP em segundo plano</string>
+    <string name="pip_notif_channel_desc">Mantém múltiplos vídeos flutuantes abertos sobre outros apps.</string>
+    <string name="pip_notif_title">Multi-PiP ativo (%1$d)</string>
+    <string name="pip_notif_text">Toque para voltar ao app ou feche todas as janelas.</string>
+    <string name="pip_notif_action_close">Fechar todos</string>
+    <string name="toast_overlay_permission_needed">Ative "Sobrepor a outros apps" para manter os PiPs em segundo plano.</string>
+    <string name="toast_overlay_granted">Permissão de sobreposição ativada! Multi-PiP pronto em segundo plano.</string>
+    <string name="overlay_banner_title">Ativar sobrepor outros apps</string>
+    <string name="overlay_banner_desc">Toque para liberar janelas Multi-PiP em segundo plano.</string>
+    <string name="cd_enable_overlay">Abrir configurações para ativar sobrepor a outros apps</string>
+    <string name="overlay_dialog_title">Sobrepor a outros apps</string>
+    <string name="overlay_dialog_desc">Para manter várias janelas PiP abertas mesmo quando você sair do aplicativo, ative a permissão "Sobrepor a outros apps" nas configurações do Android.</string>
+    <string name="overlay_dialog_allow">Ativar agora</string>
+    <string name="overlay_dialog_later">Agora não</string>
 
     <string name="source_title_single">Selecionar vídeo</string>
     <string name="source_subtitle_single">Escolha de onde deseja abrir o vídeo.</string>
@@ -100,7 +119,7 @@
     <string name="source_gallery_desc_single">Seletor rápido de vídeos do aparelho.</string>
     <string name="source_gallery_desc_multi">Selecione vários vídeos ao mesmo tempo.</string>
     <string name="source_embedded_title">Gerenciador embutido</string>
-    <string name="source_embedded_desc">Navega por pastas e identifica vídeos pelos binários.</string>
+    <string name="source_embedded_desc">Navega por todas as pastas e identifica vídeos pelos binários.</string>
     <string name="source_external_title">Outros apps</string>
     <string name="source_external_desc_single">Abrir em outro gerenciador de arquivos (aceita qualquer extensão).</string>
     <string name="source_external_desc_multi">Selecionar um ou vários arquivos em outro gerenciador.</string>

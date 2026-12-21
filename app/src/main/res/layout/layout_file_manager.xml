@@ -9,7 +9,7 @@
     android:orientation="vertical"
     android:visibility="gone">
 
-    <!-- Barra superior do gerenciador embutido -->
+    <!-- Barra superior do gerenciador embutido (acesso total ao armazenamento) -->
     <LinearLayout
         android:id="@+id/fmTopBar"
         android:layout_width="match_parent"
@@ -53,7 +53,7 @@
                 android:id="@+id/tvFmSubtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:ellipsize="middle"
+                android:ellipsize="start"
                 android:maxLines="1"
                 android:text="@string/fm_subtitle_default"
                 android:textColor="@color/text_secondary"
@@ -77,7 +77,7 @@
             android:src="@drawable/ic_close" />
     </LinearLayout>
 
-    <!-- Barra horizontal de ações rápidas -->
+    <!-- Atalhos de pastas + filtro binário + outros apps -->
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -88,47 +88,16 @@
         android:scrollbars="none">
 
         <LinearLayout
+            android:id="@+id/fmActionsRow"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <LinearLayout
-                android:id="@+id/btnFmPickFolder"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_control_pill_active"
-                android:clickable="true"
-                android:contentDescription="@string/cd_fm_pick_folder"
-                android:focusable="true"
-                android:gravity="center"
-                android:minHeight="48dp"
-                android:orientation="horizontal"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp">
-
-                <ImageView
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_folder"
-                    android:tint="@color/accent_cyan" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:text="@string/fm_pick_folder"
-                    android:textColor="@color/accent_cyan"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
                 android:id="@+id/btnFmFilterBinary"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
                 android:background="@drawable/bg_control_pill_active"
                 android:clickable="true"
                 android:contentDescription="@string/cd_fm_filter_binary"
@@ -189,6 +158,14 @@
                     android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
+
+            <!-- Container dinâmico para atalhos rápidos: Raiz, Download, DCIM, Movies, etc. -->
+            <LinearLayout
+                android:id="@+id/fmShortcutsContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
         </LinearLayout>
     </HorizontalScrollView>
 
@@ -202,7 +179,7 @@
         android:indeterminateTint="@color/accent_cyan"
         android:visibility="gone" />
 
-    <!-- Estado inicial (sem pasta selecionada) ou pasta vazia -->
+    <!-- Estado inicial (sem permissão total) ou pasta vazia -->
     <LinearLayout
         android:id="@+id/fmEmptyState"
         android:layout_width="match_parent"
@@ -226,7 +203,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:gravity="center"
-            android:text="@string/fm_empty_no_folder_title"
+            android:text="@string/fm_permission_title"
             android:textColor="@color/text_primary"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -239,18 +216,18 @@
             android:gravity="center"
             android:lineSpacingExtra="3dp"
             android:maxWidth="360dp"
-            android:text="@string/fm_empty_no_folder_desc"
+            android:text="@string/fm_permission_desc"
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
         <LinearLayout
-            android:id="@+id/btnFmEmptyPickFolder"
+            android:id="@+id/btnFmGrantPermission"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="22dp"
             android:background="@drawable/bg_primary_button"
             android:clickable="true"
-            android:contentDescription="@string/cd_fm_pick_folder"
+            android:contentDescription="@string/cd_fm_grant_permission"
             android:focusable="true"
             android:gravity="center"
             android:minHeight="52dp"
@@ -269,7 +246,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:text="@string/fm_pick_folder_cta"
+                android:text="@string/fm_permission_cta"
                 android:textColor="@color/text_on_accent"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -308,7 +285,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Lista de pastas e arquivos identificados por binário -->
+    <!-- Lista de todas as pastas e arquivos identificados por binário -->
     <ListView
         android:id="@+id/fmListView"
         android:layout_width="match_parent"

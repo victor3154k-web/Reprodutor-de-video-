@@ -1,16 +1,20 @@
 package com.example
 
+import android.Manifest
 import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -39,6 +43,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updatePadding
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -129,6 +136,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var btnChangeVideo: LinearLayout
     private lateinit var btnOpenFileManager: LinearLayout
     private lateinit var btnPlayerFileManager: LinearLayout
+    private lateinit var btnOverlayPermissionBanner: LinearLayout
     private lateinit var tvAppVersion: TextView
     private lateinit var fileManagerRoot: View
     private lateinit var fileManagerController: EmbeddedFileManagerController
@@ -170,38 +178,33 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris: List<Uri> ->
             if (uris.isNotEmpty()) {
                 val preferFfmpeg = (selectedEngine == PlaybackEngine.EXOPLAYER_FFMPEG)
-                uris.forEach { uri ->
-                    multiPipManager.addWindow(
-                        uri = uri,
-                        preferFfmpeg = preferFfmpeg,
-                        loopEnabled = true,
-                        playWhenReady = true
-                    )
-                }
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                val msg = if (uris.size == 1) {
-                    getString(R.string.toast_pip_added)
-                } else {
-                    getString(R.string.toast_multi_pip_added, uris.size)
-                }
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                openMultipleInPip(uris.map { it to null }, preferFfmpeg = preferFfmpeg)
             }
         }
 
-    // Seletor de pasta SAF para o gerenciador de arquivos embutido (zero permissão ampla)
-    private val openDocumentTreeLauncher =
-        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri: Uri? ->
-            if (treeUri != null) {
-                runCatching {
-                    contentResolver.takePersistableUriPermission(
-                        treeUri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                }.onFailure { error ->
-                    Log.w(TAG, "Permissão persistente recusada para $treeUri", error)
-                }
-                fileManagerController.setRootFolder(treeUri)
-            }
+    // Permissão de leitura para Android 10 ou inferior (gerenciador embutido)
+    private val legacyStoragePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+            fileManagerController.onPermissionUpdated()
+        }
+
+    // Permissão de notificações no Android 13+ para o serviço em primeiro plano Multi-PiP
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+
+    // Retorno da tela de permissão "Sobrepor a outros apps" (SYSTEM_ALERT_WINDOW)
+    private var pendingOverlayAction: (() -> Unit)? = null
+    private val overlayPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            val action = pendingOverlayAction
+            pendingOverlayAction = null
+            action?.invoke()
+        }
+
+    // Retorno da tela de acesso a todos os arquivos (MANAGE_EXTERNAL_STORAGE)
+    private val allFilesPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            fileManagerController.onPermissionUpdated()
         }
 
     // Seletor universal para abrir outros gerenciadores de arquivos instalados (aceita */* e múltiplos)
@@ -266,26 +269,21 @@ class MainActivity : ComponentActivity() {
 
         bindViews()
         tvAppVersion.text = getString(R.string.app_version_format, BuildConfig.VERSION_NAME)
-        multiPipManager = MultiPipManager(this, multiPipContainer) { count ->
-            updatePipCountUi(count)
+        multiPipManager = MultiPipManager(this, multiPipContainer) {
+            updatePipCountUi(totalPipCount())
         }
         fileManagerController = EmbeddedFileManagerController(
             context = this,
             rootView = fileManagerRoot,
             scope = serverScope,
-            onRequestPickFolder = { openEmbeddedFolderPicker() },
+            onRequestAllFilesPermission = { requestAllFilesAccess() },
             onRequestOpenExternal = { openExternalFileManager(forMultiPip = pendingEmbeddedManagerForPip) },
             onOpenVideo = { uri, detectedMime, _ ->
                 if (pendingEmbeddedManagerForPip) {
-                    multiPipManager.addWindow(
-                        uri = uri,
-                        preferFfmpeg = (selectedEngine == PlaybackEngine.EXOPLAYER_FFMPEG),
-                        loopEnabled = true,
-                        playWhenReady = true,
-                        mimeType = detectedMime
+                    openMultipleInPip(
+                        items = listOf(uri to detectedMime),
+                        preferFfmpeg = (selectedEngine == PlaybackEngine.EXOPLAYER_FFMPEG)
                     )
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    Toast.makeText(this, R.string.toast_pip_added, Toast.LENGTH_SHORT).show()
                 } else {
                     fileManagerController.close()
                     currentVideoUri = uri
@@ -294,20 +292,24 @@ class MainActivity : ComponentActivity() {
                 }
             },
             onOpenVideoInPip = { uri, detectedMime, _ ->
-                multiPipManager.addWindow(
-                    uri = uri,
-                    preferFfmpeg = (selectedEngine == PlaybackEngine.EXOPLAYER_FFMPEG),
-                    loopEnabled = true,
-                    playWhenReady = true,
-                    mimeType = detectedMime
+                openMultipleInPip(
+                    items = listOf(uri to detectedMime),
+                    preferFfmpeg = (selectedEngine == PlaybackEngine.EXOPLAYER_FFMPEG)
                 )
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                Toast.makeText(this, R.string.toast_pip_added, Toast.LENGTH_SHORT).show()
             },
             onVisibilityChanged = { updateBackPressedEnabled() }
         )
         setupWindowInsets()
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
+
+        // Mantém o contador de PiPs sincronizado com o serviço de segundo plano
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                MultiPipOverlayService.windowCountFlow.collect {
+                    updatePipCountUi(totalPipCount())
+                }
+            }
+        }
 
         // Conecta o botão de tela cheia nativo do PlayerView à função centralizada
         playerView.setFullscreenButtonClickListener { enabled ->
@@ -318,12 +320,68 @@ class MainActivity : ComponentActivity() {
         setFullscreen(false)
         updateEngineSelectionUi()
         updateLoopUi()
-        updatePipCountUi(0)
+        updatePipCountUi(totalPipCount())
+        updateOverlayPermissionUi()
 
         bindListeners()
 
         // Trata vídeos recebidos via ACTION_VIEW ou ACTION_SEND ao abrir o app
         handleIncomingIntent(intent)
+
+        // Solicita de forma amigável a permissão "Sobrepor a outros apps" na primeira abertura
+        if (intent?.action == Intent.ACTION_MAIN) {
+            maybePromptOverlayPermissionOnLaunch()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::fileManagerController.isInitialized) {
+            fileManagerController.onPermissionUpdated()
+        }
+        if (::btnOverlayPermissionBanner.isInitialized) {
+            val wasVisible = btnOverlayPermissionBanner.visibility == View.VISIBLE
+            updateOverlayPermissionUi()
+            if (wasVisible && MultiPipOverlayService.canDrawOverlays(this)) {
+                Toast.makeText(this, R.string.toast_overlay_granted, Toast.LENGTH_SHORT).show()
+            }
+        }
+        updatePipCountUi(totalPipCount())
+    }
+
+    private fun updateOverlayPermissionUi() {
+        val granted = MultiPipOverlayService.canDrawOverlays(this)
+        btnOverlayPermissionBanner.visibility = if (granted) View.GONE else View.VISIBLE
+    }
+
+    private fun openOverlayPermissionSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            runCatching {
+                overlayPermissionLauncher.launch(intent)
+            }.onFailure {
+                Toast.makeText(this, R.string.toast_overlay_permission_needed, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun maybePromptOverlayPermissionOnLaunch() {
+        if (MultiPipOverlayService.canDrawOverlays(this)) return
+        val prefs = getSharedPreferences(PREFS_APP, MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_OVERLAY_PROMPT_SHOWN, false)) return
+        prefs.edit().putBoolean(KEY_OVERLAY_PROMPT_SHOWN, true).apply()
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.overlay_dialog_title)
+            .setMessage(R.string.overlay_dialog_desc)
+            .setPositiveButton(R.string.overlay_dialog_allow) { _, _ ->
+                openOverlayPermissionSettings()
+            }
+            .setNegativeButton(R.string.overlay_dialog_later, null)
+            .show()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -334,12 +392,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         exoPlayer?.pause()
+        // PiPs em overlay (MultiPipOverlayService) continuam ativos em segundo plano!
         multiPipManager.pauseAll()
         super.onPause()
     }
 
     override fun onDestroy() {
         releasePlayer()
+        // Não encerra MultiPipOverlayService aqui para manter os PiPs ativos fora do app
         multiPipManager.closeAll()
         localVideoServer.stop()
         serverScope.cancel()
@@ -390,6 +450,7 @@ class MainActivity : ComponentActivity() {
         btnChangeVideo = findViewById(R.id.btnChangeVideo)
         btnOpenFileManager = findViewById(R.id.btnOpenFileManager)
         btnPlayerFileManager = findViewById(R.id.btnPlayerFileManager)
+        btnOverlayPermissionBanner = findViewById(R.id.btnOverlayPermissionBanner)
         tvAppVersion = findViewById(R.id.tvAppVersion)
         fileManagerRoot = findViewById(R.id.fileManagerRoot)
         btnEmptyMultiPip = findViewById(R.id.btnEmptyMultiPip)
@@ -420,11 +481,12 @@ class MainActivity : ComponentActivity() {
         btnChangeVideo.setOnClickListener { showVideoSourceChooser(isMultiPip = false) }
         btnOpenFileManager.setOnClickListener { openEmbeddedFileManager(forMultiPip = false) }
         btnPlayerFileManager.setOnClickListener { openEmbeddedFileManager(forMultiPip = false) }
+        btnOverlayPermissionBanner.setOnClickListener { openOverlayPermissionSettings() }
         btnEmptyMultiPip.setOnClickListener { showVideoSourceChooser(isMultiPip = true) }
         btnPlayerMultiPip.setOnClickListener { showVideoSourceChooser(isMultiPip = true) }
         btnFloatCurrentPip.setOnClickListener { floatCurrentVideoToPip() }
-        btnEmptyCloseAllPip.setOnClickListener { multiPipManager.closeAll() }
-        btnCloseAllPip.setOnClickListener { multiPipManager.closeAll() }
+        btnEmptyCloseAllPip.setOnClickListener { closeAllPipWindows() }
+        btnCloseAllPip.setOnClickListener { closeAllPipWindows() }
     }
 
     /**
@@ -541,12 +603,24 @@ class MainActivity : ComponentActivity() {
         fileManagerController.open()
     }
 
-    private fun openEmbeddedFolderPicker() {
-        try {
-            openDocumentTreeLauncher.launch(null)
-        } catch (e: ActivityNotFoundException) {
-            Log.e(TAG, "Seletor de pastas SAF indisponível", e)
-            Toast.makeText(this, R.string.error_external_manager_unavailable, Toast.LENGTH_LONG).show()
+    private fun requestAllFilesAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appIntent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            try {
+                allFilesPermissionLauncher.launch(appIntent)
+            } catch (_: ActivityNotFoundException) {
+                val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                runCatching {
+                    allFilesPermissionLauncher.launch(fallbackIntent)
+                }.onFailure {
+                    Toast.makeText(this, R.string.error_external_manager_unavailable, Toast.LENGTH_LONG).show()
+                }
+            }
+        } else {
+            legacyStoragePermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
     }
 
@@ -595,24 +669,126 @@ class MainActivity : ComponentActivity() {
             }
             withContext(Dispatchers.Main) {
                 val preferFfmpeg = (selectedEngine == PlaybackEngine.EXOPLAYER_FFMPEG)
-                resolvedItems.forEach { (uri, detectedMime) ->
-                    multiPipManager.addWindow(
-                        uri = uri,
-                        preferFfmpeg = preferFfmpeg,
-                        loopEnabled = true,
-                        playWhenReady = true,
-                        mimeType = detectedMime
-                    )
-                }
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                val msg = if (resolvedItems.size == 1) {
-                    getString(R.string.toast_pip_added)
-                } else {
-                    getString(R.string.toast_multi_pip_added, resolvedItems.size)
-                }
-                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                openMultipleInPip(resolvedItems, preferFfmpeg = preferFfmpeg)
             }
         }
+    }
+
+    /**
+     * Abre vídeos em Multi-PiP usando o serviço de overlay em primeiro plano (continua ativo
+     * mesmo com o app em segundo plano). Se a permissão "Sobrepor a outros apps" ainda não estiver
+     * concedida, abre a tela do sistema e mantém fallback imediato dentro do app.
+     */
+    private fun openMultipleInPip(
+        items: List<Pair<Uri, String?>>,
+        preferFfmpeg: Boolean,
+        startPositionMs: Long = 0L,
+        loopEnabled: Boolean = true,
+        playWhenReady: Boolean = true,
+        startMutedFirst: Boolean = false
+    ) {
+        if (items.isEmpty()) return
+
+        if (MultiPipOverlayService.canDrawOverlays(this)) {
+            requestNotificationPermissionIfNeeded()
+            items.forEachIndexed { idx, (uri, mime) ->
+                val muted = if (idx == 0 && startMutedFirst) true
+                else (MultiPipOverlayService.windowCountFlow.value > 0 || idx > 0)
+                MultiPipOverlayService.addWindow(
+                    context = this,
+                    uri = uri,
+                    mimeType = mime,
+                    preferFfmpeg = preferFfmpeg,
+                    startPositionMs = if (idx == 0) startPositionMs else 0L,
+                    loopEnabled = loopEnabled,
+                    playWhenReady = playWhenReady,
+                    startMuted = muted
+                )
+            }
+            val msg = if (items.size == 1) {
+                getString(R.string.toast_pip_added)
+            } else {
+                getString(R.string.toast_multi_pip_added, items.size)
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // Sem permissão de overlay ainda: pede ao usuário e, se voltar com permissão, abre em overlay
+        Toast.makeText(this, R.string.toast_overlay_permission_needed, Toast.LENGTH_LONG).show()
+        pendingOverlayAction = {
+            if (MultiPipOverlayService.canDrawOverlays(this)) {
+                openMultipleInPip(items, preferFfmpeg, startPositionMs, loopEnabled, playWhenReady, startMutedFirst)
+            } else {
+                openInAppFallbackPip(items, preferFfmpeg, startPositionMs, loopEnabled, playWhenReady)
+            }
+        }
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+        } else null
+
+        if (intent != null) {
+            runCatching {
+                overlayPermissionLauncher.launch(intent)
+            }.onFailure {
+                pendingOverlayAction = null
+                openInAppFallbackPip(items, preferFfmpeg, startPositionMs, loopEnabled, playWhenReady)
+            }
+        } else {
+            pendingOverlayAction = null
+            openInAppFallbackPip(items, preferFfmpeg, startPositionMs, loopEnabled, playWhenReady)
+        }
+    }
+
+    private fun openInAppFallbackPip(
+        items: List<Pair<Uri, String?>>,
+        preferFfmpeg: Boolean,
+        startPositionMs: Long,
+        loopEnabled: Boolean,
+        playWhenReady: Boolean
+    ) {
+        items.forEachIndexed { idx, (uri, mime) ->
+            multiPipManager.addWindow(
+                uri = uri,
+                preferFfmpeg = preferFfmpeg,
+                startPositionMs = if (idx == 0) startPositionMs else 0L,
+                loopEnabled = loopEnabled,
+                playWhenReady = playWhenReady,
+                mimeType = mime
+            )
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        updatePipCountUi(totalPipCount())
+        val msg = if (items.size == 1) {
+            getString(R.string.toast_pip_added)
+        } else {
+            getString(R.string.toast_multi_pip_added, items.size)
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun totalPipCount(): Int {
+        val overlayCount = MultiPipOverlayService.windowCountFlow.value
+        val inAppCount = if (::multiPipManager.isInitialized) multiPipManager.windowCount() else 0
+        return overlayCount + inAppCount
+    }
+
+    private fun closeAllPipWindows() {
+        MultiPipOverlayService.closeAll(this)
+        multiPipManager.closeAll()
+        updatePipCountUi(0)
     }
 
     private fun openMultiPipPicker() {
@@ -648,17 +824,14 @@ class MainActivity : ComponentActivity() {
         // Pausa o player principal para não duplicar áudio ao destacar para PiP
         exoPlayer?.pause()
 
-        multiPipManager.addWindow(
-            uri = uri,
+        openMultipleInPip(
+            items = listOf(uri to currentVideoMimeType),
             preferFfmpeg = preferFfmpeg,
             startPositionMs = resumePos,
             loopEnabled = isLoopEnabled,
             playWhenReady = wasPlaying,
-            startMuted = false,
-            mimeType = currentVideoMimeType
+            startMutedFirst = false
         )
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        Toast.makeText(this, R.string.toast_pip_added, Toast.LENGTH_SHORT).show()
     }
 
     private fun updatePipCountUi(count: Int) {
@@ -1099,6 +1272,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "MediaDocPlayer"
+        private const val PREFS_APP = "mediadoc_app_prefs"
+        private const val KEY_OVERLAY_PROMPT_SHOWN = "overlay_prompt_shown"
         private const val CHROME_PACKAGE = "com.android.chrome"
         private const val CHROME_INTENT_DISPATCHER = "com.google.android.apps.chrome.IntentDispatcher"
     }
@@ -1547,10 +1722,10 @@ internal class LocalHttpVideoServer(
         private val resourcesClosed = AtomicBoolean(false)
         private val activeReaders = AtomicInteger(0)
 
-        // Cache LRU em memória de blocos de 1 MB (seguro para dispositivos com menos RAM)
+        // Cache LRU em memória escalado dinamicamente conforme a RAM máxima do app (sem teto fixo de 16 MB)
         private val maxCacheBlocks: Int = run {
             val maxHeapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L)).toInt()
-            (maxHeapMb / 8).coerceIn(4, MAX_CACHE_BLOCKS)
+            (maxHeapMb / 4).coerceAtLeast(16)
         }
         private val cacheLock = Any()
         private val blockCache = object : LinkedHashMap<Long, ByteArray>(maxCacheBlocks + 1, 0.75f, true) {
@@ -1613,11 +1788,10 @@ internal class LocalHttpVideoServer(
         private const val DEFAULT_MIME_TYPE = "video/mp4"
         private const val STREAM_BUFFER_SIZE = 1_048_576 // 1 MB
         private const val CACHE_BLOCK_SIZE = 1_048_576 // blocos alinhados de 1 MB
-        private const val MAX_CACHE_BLOCKS = 16 // até 16 MB em RAM por sessão
-        private const val MAX_POOLED_BUFFERS = 4
-        private const val MAX_OPEN_RANGE_CHUNK_BYTES = Long.MAX_VALUE // sem corte artificial em 4 MB
-        private const val CLIENT_TIMEOUT_MS = 15_000
-        private const val MAX_HEADERS = 128
+        private const val MAX_POOLED_BUFFERS = 16 // até 16 MB em buffers reutilizáveis
+        private const val MAX_OPEN_RANGE_CHUNK_BYTES = Long.MAX_VALUE // sem corte artificial
+        private const val CLIENT_TIMEOUT_MS = 30_000
+        private const val MAX_HEADERS = 512
 
         internal data class ByteRange(val start: Long, val end: Long)
 

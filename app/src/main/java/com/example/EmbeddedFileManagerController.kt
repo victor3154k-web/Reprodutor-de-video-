@@ -1,9 +1,13 @@
 package com.example
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
-import android.provider.DocumentsContract
+import android.os.Build
+import android.os.Environment
 import android.util.Log
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -20,48 +24,46 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 /**
- * Gerenciador de arquivos embutido baseado em Storage Access Framework (SAF),
- * zero permissões amplas de armazenamento.
+ * Gerenciador de arquivos embutido com acesso completo a todas as pastas do celular
+ * (MANAGE_EXTERNAL_STORAGE no Android 11+ / READ_EXTERNAL_STORAGE no Android 10-).
  *
- * Navega por pastas e identifica vídeos lendo os bytes iniciais (assinaturas binárias)
- * de cada arquivo, encontrando vídeos mesmo renomeados (.bin, .dat, sem extensão).
+ * Navega livremente por todo o armazenamento, incluindo pastas ocultas, e identifica
+ * vídeos pelos bytes iniciais (magic bytes) sem depender da extensão .mp4 e sem limite de quantidade.
  */
 internal class EmbeddedFileManagerController(
     private val context: Context,
     private val rootView: View,
     private val scope: CoroutineScope,
-    private val onRequestPickFolder: () -> Unit,
+    private val onRequestAllFilesPermission: () -> Unit,
     private val onRequestOpenExternal: () -> Unit,
     private val onOpenVideo: (uri: Uri, detectedMimeType: String?, displayName: String) -> Unit,
     private val onOpenVideoInPip: (uri: Uri, detectedMimeType: String?, displayName: String) -> Unit,
     private val onVisibilityChanged: (Boolean) -> Unit
 ) {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val contentResolver = context.contentResolver
-
     private val tvTitle: TextView = rootView.findViewById(R.id.tvFmTitle)
     private val tvSubtitle: TextView = rootView.findViewById(R.id.tvFmSubtitle)
     private val btnBack: ImageButton = rootView.findViewById(R.id.btnFmBack)
     private val btnRefresh: ImageButton = rootView.findViewById(R.id.btnFmRefresh)
     private val btnClose: ImageButton = rootView.findViewById(R.id.btnFmClose)
-    private val btnPickFolder: LinearLayout = rootView.findViewById(R.id.btnFmPickFolder)
     private val btnFilterBinary: LinearLayout = rootView.findViewById(R.id.btnFmFilterBinary)
     private val ivFilterIcon: ImageView = rootView.findViewById(R.id.ivFmFilterIcon)
     private val tvFilterLabel: TextView = rootView.findViewById(R.id.tvFmFilterLabel)
     private val btnOpenExternal: LinearLayout = rootView.findViewById(R.id.btnFmOpenExternal)
+    private val shortcutsContainer: LinearLayout = rootView.findViewById(R.id.fmShortcutsContainer)
     private val progressBar: ProgressBar = rootView.findViewById(R.id.fmProgress)
     private val emptyState: LinearLayout = rootView.findViewById(R.id.fmEmptyState)
     private val tvEmptyTitle: TextView = rootView.findViewById(R.id.tvFmEmptyTitle)
     private val tvEmptyDesc: TextView = rootView.findViewById(R.id.tvFmEmptyDesc)
-    private val btnEmptyPickFolder: LinearLayout = rootView.findViewById(R.id.btnFmEmptyPickFolder)
+    private val btnGrantPermission: LinearLayout = rootView.findViewById(R.id.btnFmGrantPermission)
     private val btnEmptyExternal: LinearLayout = rootView.findViewById(R.id.btnFmEmptyExternal)
     private val listView: ListView = rootView.findViewById(R.id.fmListView)
 
-    private val folderStack = ArrayDeque<FolderNode>()
-    private var currentTreeUri: Uri? = null
+    private val storageRoot: File = Environment.getExternalStorageDirectory()
+    private var currentDirectory: File = storageRoot
     private var showVideosOnly: Boolean = true
     private var allScannedEntries: List<FileEntry> = emptyList()
     private var scanJob: Job? = null
@@ -81,8 +83,7 @@ internal class EmbeddedFileManagerController(
         btnBack.setOnClickListener { navigateBack() }
         btnClose.setOnClickListener { close() }
         btnRefresh.setOnClickListener { reloadCurrentFolder() }
-        btnPickFolder.setOnClickListener { onRequestPickFolder() }
-        btnEmptyPickFolder.setOnClickListener { onRequestPickFolder() }
+        btnGrantPermission.setOnClickListener { onRequestAllFilesPermission() }
         btnOpenExternal.setOnClickListener { onRequestOpenExternal() }
         btnEmptyExternal.setOnClickListener { onRequestOpenExternal() }
         btnFilterBinary.setOnClickListener {
@@ -95,21 +96,41 @@ internal class EmbeddedFileManagerController(
 
     fun isVisible(): Boolean = rootView.visibility == View.VISIBLE
 
+    fun hasAllFilesAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     /**
-     * Abre o gerenciador embutido, restaurando automaticamente a última pasta permitida se existir.
+     * Abre o gerenciador embutido na raiz do armazenamento (ou recarrega se já estiver em uma pasta).
      */
     fun open() {
         rootView.visibility = View.VISIBLE
         onVisibilityChanged(true)
-
-        if (currentTreeUri == null) {
-            restoreLastFolderIfValid()
+        if (!hasAllFilesAccess()) {
+            showPermissionRequiredState()
+            return
         }
+        rebuildShortcuts()
+        reloadCurrentFolder()
+    }
 
-        if (currentTreeUri == null) {
-            showNoFolderState()
-        } else if (allScannedEntries.isEmpty() && scanJob?.isActive != true) {
+    /**
+     * Chamado quando o usuário retorna das configurações de permissão de armazenamento.
+     */
+    fun onPermissionUpdated() {
+        if (!isVisible()) return
+        if (hasAllFilesAccess()) {
+            rebuildShortcuts()
             reloadCurrentFolder()
+        } else {
+            showPermissionRequiredState()
         }
     }
 
@@ -120,12 +141,13 @@ internal class EmbeddedFileManagerController(
     }
 
     /**
-     * Volta um nível de pasta; se estiver na raiz, fecha o gerenciador.
+     * Sobe um nível de pasta; se estiver na raiz do armazenamento, fecha o gerenciador.
      */
     fun navigateBack(): Boolean {
         if (!isVisible()) return false
-        if (folderStack.size > 1) {
-            folderStack.removeLast()
+        val parent = currentDirectory.parentFile
+        if (currentDirectory.absolutePath != storageRoot.absolutePath && parent != null && parent.canRead()) {
+            currentDirectory = parent
             reloadCurrentFolder()
             return true
         }
@@ -133,48 +155,65 @@ internal class EmbeddedFileManagerController(
         return true
     }
 
-    /**
-     * Define a pasta selecionada via ActivityResultContracts.OpenDocumentTree().
-     */
-    fun setRootFolder(treeUri: Uri) {
-        prefs.edit().putString(KEY_LAST_TREE_URI, treeUri.toString()).apply()
-        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val rootName = resolveFolderDisplayName(treeUri, rootDocId)
-        currentTreeUri = treeUri
-        folderStack.clear()
-        folderStack.addLast(FolderNode(documentId = rootDocId, name = rootName))
-        if (!isVisible()) {
-            rootView.visibility = View.VISIBLE
-            onVisibilityChanged(true)
-        }
-        reloadCurrentFolder()
-    }
+    private fun rebuildShortcuts() {
+        shortcutsContainer.removeAllViews()
+        val candidates = listOf(
+            context.getString(R.string.fm_shortcut_root) to storageRoot,
+            "Download" to File(storageRoot, "Download"),
+            "DCIM" to File(storageRoot, "DCIM"),
+            "Movies" to File(storageRoot, "Movies"),
+            "Pictures" to File(storageRoot, "Pictures"),
+            "Music" to File(storageRoot, "Music"),
+            "Documents" to File(storageRoot, "Documents"),
+            "Android/media" to File(storageRoot, "Android/media")
+        )
 
-    private fun restoreLastFolderIfValid() {
-        val saved = prefs.getString(KEY_LAST_TREE_URI, null) ?: return
-        val uri = runCatching { Uri.parse(saved) }.getOrNull() ?: return
-        val hasPermission = contentResolver.persistedUriPermissions.any { perm ->
-            perm.uri == uri && perm.isReadPermission
+        val density = context.resources.displayMetrics.density
+        val marginStart = (8 * density).toInt()
+        val padH = (14 * density).toInt()
+
+        candidates.forEach { (label, dir) ->
+            if (!dir.exists() || !dir.isDirectory) return@forEach
+            val chip = TextView(context).apply {
+                text = label
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                setBackgroundResource(R.drawable.bg_floating_pill)
+                gravity = Gravity.CENTER
+                minHeight = (48 * density).toInt()
+                setPadding(padH, 0, padH, 0)
+                isClickable = true
+                isFocusable = true
+                contentDescription = label
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    this.marginStart = marginStart
+                }
+                setOnClickListener {
+                    currentDirectory = dir
+                    reloadCurrentFolder()
+                }
+            }
+            shortcutsContainer.addView(chip)
         }
-        if (!hasPermission) {
-            prefs.edit().remove(KEY_LAST_TREE_URI).apply()
-            return
-        }
-        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: return
-        currentTreeUri = uri
-        folderStack.clear()
-        folderStack.addLast(FolderNode(documentId = rootDocId, name = resolveFolderDisplayName(uri, rootDocId)))
     }
 
     private fun reloadCurrentFolder() {
-        val treeUri = currentTreeUri ?: run {
-            showNoFolderState()
+        if (!hasAllFilesAccess()) {
+            showPermissionRequiredState()
             return
         }
-        val currentNode = folderStack.lastOrNull() ?: return
 
+        val dir = currentDirectory
         scanJob?.cancel()
-        tvTitle.text = currentNode.name
+        tvTitle.text = if (dir.absolutePath == storageRoot.absolutePath) {
+            context.getString(R.string.fm_shortcut_root)
+        } else {
+            dir.name.ifBlank { dir.absolutePath }
+        }
         tvSubtitle.text = context.getString(R.string.fm_scanning_binary)
         progressBar.visibility = View.VISIBLE
         emptyState.visibility = View.GONE
@@ -182,7 +221,7 @@ internal class EmbeddedFileManagerController(
 
         scanJob = scope.launch {
             val entries = withContext(Dispatchers.IO) {
-                scanDirectory(treeUri, currentNode.documentId)
+                scanDirectory(dir)
             }
             withContext(Dispatchers.Main) {
                 allScannedEntries = entries
@@ -192,75 +231,71 @@ internal class EmbeddedFileManagerController(
         }
     }
 
-    private fun scanDirectory(treeUri: Uri, parentDocId: String): List<FileEntry> {
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_SIZE
-        )
+    private fun scanDirectory(directory: File): List<FileEntry> {
+        val entries = mutableListOf<FileEntry>()
+        val parent = directory.parentFile
+        if (directory.absolutePath != storageRoot.absolutePath && parent != null && parent.canRead()) {
+            entries.add(
+                FileEntry(
+                    file = parent,
+                    uri = Uri.fromFile(parent),
+                    name = "..",
+                    isDirectory = true,
+                    isParentLink = true,
+                    sizeBytes = -1L,
+                    detectedVideo = null,
+                    isDisguisedVideo = false
+                )
+            )
+        }
+
+        val children = runCatching { directory.listFiles() }
+            .onFailure { error -> Log.w(TAG, "Erro ao listar ${directory.absolutePath}", error) }
+            .getOrNull()
+            ?: return entries
 
         val folders = mutableListOf<FileEntry>()
         val files = mutableListOf<FileEntry>()
 
-        runCatching {
-            contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
-
-                while (cursor.moveToNext()) {
-                    val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
-                    val displayName = (if (nameIdx >= 0) cursor.getString(nameIdx) else null)
-                        ?.takeIf { it.isNotBlank() } ?: docId
-                    val docMime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
-                    val sizeBytes = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else -1L
-                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-
-                    if (docMime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        folders.add(
-                            FileEntry(
-                                documentId = docId,
-                                uri = docUri,
-                                name = displayName,
-                                isDirectory = true,
-                                sizeBytes = -1L,
-                                detectedVideo = null,
-                                isDisguisedVideo = false
-                            )
-                        )
-                    } else {
-                        // Ignora arquivos obviamente vazios
-                        val detected = if (sizeBytes == 0L) {
-                            null
-                        } else {
-                            VideoSignatureDetector.detect(contentResolver, docUri)
-                        }
-                        val disguised = detected != null && VideoSignatureDetector.isDisguisedExtension(displayName)
-                        files.add(
-                            FileEntry(
-                                documentId = docId,
-                                uri = docUri,
-                                name = displayName,
-                                isDirectory = false,
-                                sizeBytes = sizeBytes,
-                                detectedVideo = detected,
-                                isDisguisedVideo = disguised
-                            )
-                        )
-                    }
-                }
+        for (child in children) {
+            if (child.isDirectory) {
+                folders.add(
+                    FileEntry(
+                        file = child,
+                        uri = Uri.fromFile(child),
+                        name = child.name,
+                        isDirectory = true,
+                        isParentLink = false,
+                        sizeBytes = -1L,
+                        detectedVideo = null,
+                        isDisguisedVideo = false
+                    )
+                )
+            } else if (child.isFile) {
+                val size = child.length()
+                val detected = if (size == 0L) null else VideoSignatureDetector.detect(child)
+                val disguised = detected != null && VideoSignatureDetector.isDisguisedExtension(child.name)
+                files.add(
+                    FileEntry(
+                        file = child,
+                        uri = Uri.fromFile(child),
+                        name = child.name,
+                        isDirectory = false,
+                        isParentLink = false,
+                        sizeBytes = size,
+                        detectedVideo = detected,
+                        isDisguisedVideo = disguised
+                    )
+                )
             }
-        }.onFailure { error ->
-            Log.w(TAG, "Erro ao listar pasta SAF: $parentDocId", error)
         }
 
-        val comparator = compareBy<FileEntry> { it.name.lowercase(Locale.ROOT) }
-        folders.sortWith(comparator)
-        files.sortWith(compareByDescending<FileEntry> { it.detectedVideo != null }.then(comparator))
-        return folders + files
+        val byName = compareBy<FileEntry> { it.name.lowercase(Locale.ROOT) }
+        folders.sortWith(byName)
+        files.sortWith(compareByDescending<FileEntry> { it.detectedVideo != null }.then(byName))
+        entries.addAll(folders)
+        entries.addAll(files)
+        return entries
     }
 
     private fun renderFilteredEntries() {
@@ -270,10 +305,14 @@ internal class EmbeddedFileManagerController(
             allScannedEntries
         }
 
-        val folderCount = allScannedEntries.count { it.isDirectory }
+        val folderCount = allScannedEntries.count { it.isDirectory && !it.isParentLink }
         val videoCount = allScannedEntries.count { it.detectedVideo != null }
-        val pathSummary = folderStack.joinToString(" / ") { it.name }
-        tvSubtitle.text = context.getString(R.string.fm_summary_format, folderCount, videoCount, pathSummary)
+        tvSubtitle.text = context.getString(
+            R.string.fm_summary_format,
+            folderCount,
+            videoCount,
+            currentDirectory.absolutePath
+        )
 
         if (visible.isEmpty()) {
             adapter.submitList(emptyList())
@@ -284,7 +323,7 @@ internal class EmbeddedFileManagerController(
                 if (showVideosOnly) R.string.fm_empty_folder_videos_desc
                 else R.string.fm_empty_folder_all_desc
             )
-            btnEmptyPickFolder.visibility = View.VISIBLE
+            btnGrantPermission.visibility = View.GONE
             btnEmptyExternal.visibility = View.VISIBLE
         } else {
             emptyState.visibility = View.GONE
@@ -293,15 +332,16 @@ internal class EmbeddedFileManagerController(
         }
     }
 
-    private fun showNoFolderState() {
+    private fun showPermissionRequiredState() {
         tvTitle.setText(R.string.fm_title)
         tvSubtitle.setText(R.string.fm_subtitle_default)
         progressBar.visibility = View.GONE
         listView.visibility = View.GONE
+        shortcutsContainer.removeAllViews()
         emptyState.visibility = View.VISIBLE
-        tvEmptyTitle.setText(R.string.fm_empty_no_folder_title)
-        tvEmptyDesc.setText(R.string.fm_empty_no_folder_desc)
-        btnEmptyPickFolder.visibility = View.VISIBLE
+        tvEmptyTitle.setText(R.string.fm_permission_title)
+        tvEmptyDesc.setText(R.string.fm_permission_desc)
+        btnGrantPermission.visibility = View.VISIBLE
         btnEmptyExternal.visibility = View.VISIBLE
     }
 
@@ -322,39 +362,19 @@ internal class EmbeddedFileManagerController(
 
     private fun handleEntryClick(entry: FileEntry) {
         if (entry.isDirectory) {
-            folderStack.addLast(FolderNode(documentId = entry.documentId, name = entry.name))
+            currentDirectory = entry.file
             reloadCurrentFolder()
             return
         }
-        val detectedMime = entry.detectedVideo?.mimeType
-        onOpenVideo(entry.uri, detectedMime, entry.name)
+        onOpenVideo(entry.uri, entry.detectedVideo?.mimeType, entry.name)
     }
-
-    private fun resolveFolderDisplayName(treeUri: Uri, rootDocId: String): String {
-        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
-        val queried = runCatching {
-            contentResolver.query(
-                docUri,
-                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
-            }
-        }.getOrNull()
-        if (!queried.isNullOrBlank()) return queried
-        val fallback = rootDocId.substringAfterLast(':', rootDocId).substringAfterLast('/')
-        return fallback.ifBlank { context.getString(R.string.fm_title) }
-    }
-
-    private data class FolderNode(val documentId: String, val name: String)
 
     internal data class FileEntry(
-        val documentId: String,
+        val file: File,
         val uri: Uri,
         val name: String,
         val isDirectory: Boolean,
+        val isParentLink: Boolean,
         val sizeBytes: Long,
         val detectedVideo: VideoSignatureDetector.DetectedVideo?,
         val isDisguisedVideo: Boolean
@@ -400,6 +420,13 @@ internal class EmbeddedFileManagerController(
             holder.name.text = entry.name
 
             when {
+                entry.isParentLink -> {
+                    holder.icon.setImageResource(R.drawable.ic_back)
+                    holder.icon.setColorFilter(ContextCompat.getColor(context, R.color.accent_cyan))
+                    holder.badge.visibility = View.GONE
+                    holder.meta.text = context.getString(R.string.fm_parent_folder_label)
+                    holder.btnPip.visibility = View.GONE
+                }
                 entry.isDirectory -> {
                     holder.icon.setImageResource(R.drawable.ic_folder)
                     holder.icon.setColorFilter(ContextCompat.getColor(context, R.color.accent_cyan))
@@ -460,7 +487,5 @@ internal class EmbeddedFileManagerController(
 
     companion object {
         private const val TAG = "EmbeddedFileManager"
-        private const val PREFS_NAME = "mediadoc_file_manager"
-        private const val KEY_LAST_TREE_URI = "last_tree_uri"
     }
 }

@@ -2,6 +2,8 @@ package com.example
 
 import android.content.ContentResolver
 import android.net.Uri
+import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
 import java.util.Locale
 
@@ -51,6 +53,18 @@ internal object VideoSignatureDetector {
         "3gp1", "3gp2", "3gp3", "3gp4", "3gp5", "3gp6", "3gp7", "3gp8", "3gp9",
         "3g2a", "3g2b", "3g2c", "3ge6", "3ge7", "3gg6", "3gr6", "3gs6"
     )
+
+    /**
+     * Lê até [HEADER_READ_SIZE] bytes diretamente de um [File] local e analisa a assinatura binária.
+     */
+    fun detect(file: File): DetectedVideo? {
+        if (!file.isFile || !file.canRead()) return null
+        return runCatching {
+            FileInputStream(file).use { stream ->
+                detect(stream)
+            }
+        }.getOrNull()
+    }
 
     /**
      * Lê até [HEADER_READ_SIZE] bytes da URI via [ContentResolver] e analisa a assinatura binária.

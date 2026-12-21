@@ -367,7 +367,7 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Botão do gerenciador de arquivos embutido (SAF + binários) -->
+                <!-- Botão do gerenciador de arquivos embutido (acesso total + binários) -->
                 <LinearLayout
                     android:id="@+id/btnOpenFileManager"
                     android:layout_width="match_parent"
@@ -402,6 +402,57 @@
                         android:textColor="@color/text_primary"
                         android:textSize="13sp"
                         android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Atalho direto para ativar "Sobrepor a outros apps" (Multi-PiP em segundo plano) -->
+                <LinearLayout
+                    android:id="@+id/btnOverlayPermissionBanner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_engine_card"
+                    android:clickable="true"
+                    android:contentDescription="@string/cd_enable_overlay"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:minHeight="56dp"
+                    android:orientation="horizontal"
+                    android:paddingStart="14dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="10dp"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_pip"
+                        android:tint="@color/accent_cyan" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/overlay_banner_title"
+                            android:textColor="@color/accent_cyan"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="@string/overlay_banner_desc"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <!-- Atalho para fechar todos os PiPs quando abertos sobre a tela inicial -->
