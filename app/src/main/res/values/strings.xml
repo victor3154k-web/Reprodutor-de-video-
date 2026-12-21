@@ -54,11 +54,13 @@
     <string name="toast_multi_pip_added">%1$d janelas PiP abertas</string>
     <string name="toast_binary_detected">Vídeo identificado por binário: %1$s</string>
     <string name="toast_binary_unrecognized">Assinatura de vídeo não reconhecida; tentando reproduzir…</string>
+    <string name="toast_sw_fallback_auto">Alternado para decodificador de software (2K) automaticamente.</string>
     <string name="error_no_video_uri">Não foi possível abrir o vídeo selecionado.</string>
     <string name="error_picker_unavailable">Seletor de mídia indisponível neste dispositivo.</string>
     <string name="error_external_manager_unavailable">Nenhum gerenciador de arquivos compatível encontrado.</string>
     <string name="error_server_failed">Falha ao iniciar o servidor HTTP local.</string>
     <string name="error_playback_failed">Falha ao reproduzir vídeo: %1$s</string>
+    <string name="error_codec_exhausted">O aparelho atingiu o limite para reproduzir estes vídeos 2K ao mesmo tempo.</string>
 
     <string name="open_file_manager">Gerenciador</string>
     <string name="open_external_managers">Outros apps</string>

@@ -36,7 +36,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -218,47 +217,11 @@ class MultiPipOverlayService : Service() {
 
         tvTitle.text = getString(R.string.pip_window_label_numbered, windowNumber)
 
-        val renderersFactory = DefaultRenderersFactory(this).apply {
-            if (preferFfmpeg) {
-                setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-                setEnableDecoderFallback(true)
-            } else {
-                setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
-            }
-        }
-
         val mediaItem = MediaItem.Builder().setUri(uri).apply {
             if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
         }.build()
 
-        val player = ExoPlayer.Builder(this, renderersFactory).build().apply {
-            repeatMode = if (loopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-            volume = if (startMuted) 0f else 1f
-            setMediaItem(mediaItem)
-            if (startPositionMs > 0L) seekTo(startPositionMs)
-            addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
-                    val msg = error.localizedMessage ?: error.errorCodeName
-                    Log.e(TAG, "Erro no PiP overlay #$windowNumber: $msg", error)
-                    Toast.makeText(
-                        this@MultiPipOverlayService,
-                        getString(R.string.error_playback_failed, msg),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    btnPlayPause.setImageResource(
-                        if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play
-                    )
-                }
-            })
-            this.playWhenReady = playWhenReady
-            prepare()
-        }
-
-        playerView.player = player
-
+        val initialMode = AdaptivePlaybackSupport.initialMode(preferFfmpeg)
         val screenWidth = resources.displayMetrics.widthPixels
         val screenHeight = resources.displayMetrics.heightPixels
         val index = windows.size
@@ -285,14 +248,30 @@ class MultiPipOverlayService : Service() {
                 .coerceIn(0, (screenHeight - height).coerceAtLeast(0))
         }
 
+        val placeholderPlayer = AdaptivePlaybackSupport.buildExoPlayer(
+            context = this,
+            mode = initialMode,
+            isPipWindow = true
+        )
+
         val entry = OverlayPipEntry(
             id = windowNumber,
             view = windowView,
             params = layoutParams,
-            player = player,
+            player = placeholderPlayer,
             playerView = playerView,
+            mediaItem = mediaItem,
+            decoderMode = initialMode,
+            btnPlayPause = btnPlayPause,
             isMuted = startMuted,
             isLooping = loopEnabled
+        )
+
+        attachPlayerCallbacksAndStart(
+            entry = entry,
+            player = placeholderPlayer,
+            startPositionMs = startPositionMs,
+            playWhenReady = playWhenReady
         )
 
         updateMuteIcon(btnMute, entry.isMuted)
@@ -335,8 +314,8 @@ class MultiPipOverlayService : Service() {
             windowManager.addView(windowView, layoutParams)
         }.onFailure { error ->
             Log.e(TAG, "Erro ao adicionar janela overlay", error)
-            playerView.player = null
-            player.release()
+            entry.playerView.player = null
+            entry.player.release()
         }.isSuccess
 
         if (!added) return
@@ -347,8 +326,85 @@ class MultiPipOverlayService : Service() {
         updateNotification()
     }
 
+    @OptIn(UnstableApi::class)
+    private fun attachPlayerCallbacksAndStart(
+        entry: OverlayPipEntry,
+        player: ExoPlayer,
+        startPositionMs: Long,
+        playWhenReady: Boolean
+    ) {
+        player.repeatMode = if (entry.isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        player.volume = if (entry.isMuted) 0f else 1f
+        player.setMediaItem(entry.mediaItem)
+        if (startPositionMs > 0L) player.seekTo(startPositionMs)
+        player.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (!entry.released && AdaptivePlaybackSupport.isRecoverableDecoderError(error)) {
+                    val nextMode = AdaptivePlaybackSupport.nextFallbackMode(entry.decoderMode)
+                    if (nextMode != null) {
+                        Log.w(
+                            TAG,
+                            "PiP #${entry.id}: erro de codec (${error.errorCodeName}); " +
+                                "alternando ${entry.decoderMode} -> $nextMode"
+                        )
+                        retryOverlayWithFallback(entry, nextMode)
+                        return
+                    }
+                }
+                val msg = if (AdaptivePlaybackSupport.isRecoverableDecoderError(error)) {
+                    getString(R.string.error_codec_exhausted)
+                } else {
+                    getString(R.string.error_playback_failed, error.localizedMessage ?: error.errorCodeName)
+                }
+                Log.e(TAG, "Erro definitivo no PiP overlay #${entry.id}: ${error.message}", error)
+                Toast.makeText(this@MultiPipOverlayService, msg, Toast.LENGTH_LONG).show()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                entry.btnPlayPause.setImageResource(
+                    if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play
+                )
+            }
+        })
+        player.playWhenReady = playWhenReady
+        entry.playerView.player = player
+        player.prepare()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun retryOverlayWithFallback(
+        entry: OverlayPipEntry,
+        nextMode: AdaptivePlaybackSupport.DecoderMode
+    ) {
+        if (entry.released) return
+        val resumePos = entry.player.currentPosition.coerceAtLeast(0L)
+        val shouldPlay = entry.player.playWhenReady
+
+        entry.playerView.player = null
+        entry.player.release()
+
+        entry.decoderMode = nextMode
+        val replacement = AdaptivePlaybackSupport.buildExoPlayer(
+            context = this,
+            mode = nextMode,
+            isPipWindow = true
+        )
+        entry.player = replacement
+        attachPlayerCallbacksAndStart(
+            entry = entry,
+            player = replacement,
+            startPositionMs = resumePos,
+            playWhenReady = shouldPlay
+        )
+        if (!entry.notifiedSoftwareFallback) {
+            entry.notifiedSoftwareFallback = true
+            Toast.makeText(this, R.string.toast_sw_fallback_auto, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun removeWindow(entry: OverlayPipEntry) {
         if (!windows.remove(entry)) return
+        entry.released = true
         entry.playerView.player = null
         entry.player.release()
         runCatching { windowManager.removeView(entry.view) }
@@ -365,6 +421,7 @@ class MultiPipOverlayService : Service() {
         val snapshot = windows.toList()
         windows.clear()
         snapshot.forEach { entry ->
+            entry.released = true
             entry.playerView.player = null
             entry.player.release()
             runCatching { windowManager.removeView(entry.view) }
@@ -561,10 +618,15 @@ class MultiPipOverlayService : Service() {
         val id: Int,
         val view: FrameLayout,
         val params: WindowManager.LayoutParams,
-        val player: ExoPlayer,
+        var player: ExoPlayer,
         val playerView: PlayerView,
+        val mediaItem: MediaItem,
+        var decoderMode: AdaptivePlaybackSupport.DecoderMode,
+        val btnPlayPause: ImageButton,
         var isMuted: Boolean,
-        var isLooping: Boolean
+        var isLooping: Boolean,
+        var released: Boolean = false,
+        var notifiedSoftwareFallback: Boolean = false
     )
 
     companion object {

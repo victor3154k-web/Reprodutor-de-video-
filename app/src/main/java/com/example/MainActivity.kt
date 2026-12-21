@@ -946,8 +946,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Inicializa o ExoPlayer alternando entre hardware nativo (EXTENSION_RENDERER_MODE_OFF)
-     * e extensão FFmpeg preferencial com fallback de decodificador (EXTENSION_RENDERER_MODE_PREFER).
+     * Inicializa o ExoPlayer com fallback automático para software (`c2.android.*` / `OMX.google.*` +
+     * formato relaxado) caso o decodificador de hardware retorne `NO_EXCEEDS_CAPABILITIES`.
      */
     @OptIn(UnstableApi::class)
     private fun startExoPlayer(
@@ -955,7 +955,9 @@ class MainActivity : ComponentActivity() {
         useFfmpegPreferred: Boolean,
         startPositionMs: Long,
         playWhenReady: Boolean,
-        mimeType: String? = null
+        mimeType: String? = null,
+        overrideMode: AdaptivePlaybackSupport.DecoderMode? = null,
+        notifiedFallback: Boolean = false
     ) {
         releasePlayer()
 
@@ -963,20 +965,16 @@ class MainActivity : ComponentActivity() {
         playerContainer.visibility = View.VISIBLE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val renderersFactory = DefaultRenderersFactory(this).apply {
-            if (useFfmpegPreferred) {
-                setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-                setEnableDecoderFallback(true)
-            } else {
-                setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
-            }
-        }
-
+        val decoderMode = overrideMode ?: AdaptivePlaybackSupport.initialMode(useFfmpegPreferred)
         val mediaItem = MediaItem.Builder().setUri(uri).apply {
             if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
         }.build()
 
-        val player = ExoPlayer.Builder(this, renderersFactory).build().apply {
+        val player = AdaptivePlaybackSupport.buildExoPlayer(
+            context = this,
+            mode = decoderMode,
+            isPipWindow = false
+        ).apply {
             repeatMode = if (isLoopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             setMediaItem(mediaItem)
             if (startPositionMs > 0L) {
@@ -984,13 +982,42 @@ class MainActivity : ComponentActivity() {
             }
             addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    val reason = error.localizedMessage ?: error.errorCodeName
-                    Log.e(TAG, "Erro ExoPlayer: $reason", error)
-                    Toast.makeText(
-                        this@MainActivity,
-                        getString(R.string.error_playback_failed, reason),
-                        Toast.LENGTH_LONG
-                    ).show()
+                    if (AdaptivePlaybackSupport.isRecoverableDecoderError(error)) {
+                        val nextMode = AdaptivePlaybackSupport.nextFallbackMode(decoderMode)
+                        if (nextMode != null) {
+                            val resumePos = currentPosition.coerceAtLeast(0L)
+                            val shouldPlay = this@apply.playWhenReady
+                            Log.w(
+                                TAG,
+                                "Player principal: erro de codec (${error.errorCodeName}); " +
+                                    "alternando $decoderMode -> $nextMode"
+                            )
+                            if (!notifiedFallback) {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    R.string.toast_sw_fallback_auto,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            startExoPlayer(
+                                uri = uri,
+                                useFfmpegPreferred = useFfmpegPreferred,
+                                startPositionMs = resumePos,
+                                playWhenReady = shouldPlay,
+                                mimeType = mimeType,
+                                overrideMode = nextMode,
+                                notifiedFallback = true
+                            )
+                            return
+                        }
+                    }
+                    val message = if (AdaptivePlaybackSupport.isRecoverableDecoderError(error)) {
+                        getString(R.string.error_codec_exhausted)
+                    } else {
+                        getString(R.string.error_playback_failed, error.localizedMessage ?: error.errorCodeName)
+                    }
+                    Log.e(TAG, "Erro definitivo ExoPlayer: ${error.message}", error)
+                    Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
                 }
             })
             this.playWhenReady = playWhenReady

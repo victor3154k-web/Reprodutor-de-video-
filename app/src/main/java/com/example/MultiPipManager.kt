@@ -19,7 +19,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 
@@ -102,54 +101,34 @@ internal class MultiPipManager(
 
         tvTitle.text = context.getString(R.string.pip_window_label_numbered, windowNumber)
 
-        val renderersFactory = DefaultRenderersFactory(context).apply {
-            if (preferFfmpeg) {
-                setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-                setEnableDecoderFallback(true)
-            } else {
-                setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
-            }
-        }
-
         val mediaItem = MediaItem.Builder().setUri(uri).apply {
             if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
         }.build()
 
-        val player = ExoPlayer.Builder(context, renderersFactory).build().apply {
-            repeatMode = if (loopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-            volume = if (startMuted) 0f else 1f
-            setMediaItem(mediaItem)
-            if (startPositionMs > 0L) seekTo(startPositionMs)
-            addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
-                    val msg = error.localizedMessage ?: error.errorCodeName
-                    Log.e(TAG, "Erro no PiP #$windowNumber: $msg", error)
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.error_playback_failed, msg),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    btnPlayPause.setImageResource(
-                        if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play
-                    )
-                }
-            })
-            this.playWhenReady = playWhenReady
-            prepare()
-        }
-
-        playerView.player = player
+        val initialMode = AdaptivePlaybackSupport.initialMode(preferFfmpeg)
+        val player = AdaptivePlaybackSupport.buildExoPlayer(
+            context = context,
+            mode = initialMode,
+            isPipWindow = true
+        )
 
         val entry = PipWindowEntry(
             id = windowNumber,
             view = windowView,
             player = player,
             playerView = playerView,
+            mediaItem = mediaItem,
+            decoderMode = initialMode,
+            btnPlayPause = btnPlayPause,
             isMuted = startMuted,
             isLooping = loopEnabled
+        )
+
+        attachPlayerCallbacksAndStart(
+            entry = entry,
+            player = player,
+            startPositionMs = startPositionMs,
+            playWhenReady = playWhenReady
         )
 
         updateMuteIcon(btnMute, entry.isMuted)
@@ -207,6 +186,82 @@ internal class MultiPipManager(
         onWindowCountChanged(windows.size)
     }
 
+    @OptIn(UnstableApi::class)
+    private fun attachPlayerCallbacksAndStart(
+        entry: PipWindowEntry,
+        player: ExoPlayer,
+        startPositionMs: Long,
+        playWhenReady: Boolean
+    ) {
+        player.repeatMode = if (entry.isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        player.volume = if (entry.isMuted) 0f else 1f
+        player.setMediaItem(entry.mediaItem)
+        if (startPositionMs > 0L) player.seekTo(startPositionMs)
+        player.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (!entry.released && AdaptivePlaybackSupport.isRecoverableDecoderError(error)) {
+                    val nextMode = AdaptivePlaybackSupport.nextFallbackMode(entry.decoderMode)
+                    if (nextMode != null) {
+                        Log.w(
+                            TAG,
+                            "PiP #${entry.id}: erro de codec (${error.errorCodeName}); " +
+                                "alternando ${entry.decoderMode} -> $nextMode"
+                        )
+                        retryWithFallback(entry, nextMode)
+                        return
+                    }
+                }
+                val msg = if (AdaptivePlaybackSupport.isRecoverableDecoderError(error)) {
+                    context.getString(R.string.error_codec_exhausted)
+                } else {
+                    context.getString(R.string.error_playback_failed, error.localizedMessage ?: error.errorCodeName)
+                }
+                Log.e(TAG, "Erro definitivo no PiP #${entry.id}: ${error.message}", error)
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                entry.btnPlayPause.setImageResource(
+                    if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play
+                )
+            }
+        })
+        player.playWhenReady = playWhenReady
+        entry.playerView.player = player
+        player.prepare()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun retryWithFallback(
+        entry: PipWindowEntry,
+        nextMode: AdaptivePlaybackSupport.DecoderMode
+    ) {
+        if (entry.released) return
+        val resumePos = entry.player.currentPosition.coerceAtLeast(0L)
+        val shouldPlay = entry.player.playWhenReady
+
+        entry.playerView.player = null
+        entry.player.release()
+
+        entry.decoderMode = nextMode
+        val replacement = AdaptivePlaybackSupport.buildExoPlayer(
+            context = context,
+            mode = nextMode,
+            isPipWindow = true
+        )
+        entry.player = replacement
+        attachPlayerCallbacksAndStart(
+            entry = entry,
+            player = replacement,
+            startPositionMs = resumePos,
+            playWhenReady = shouldPlay
+        )
+        if (!entry.notifiedSoftwareFallback) {
+            entry.notifiedSoftwareFallback = true
+            Toast.makeText(context, R.string.toast_sw_fallback_auto, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun pauseAll() {
         windows.forEach { it.player.pause() }
     }
@@ -215,6 +270,7 @@ internal class MultiPipManager(
         val snapshot = windows.toList()
         windows.clear()
         snapshot.forEach { entry ->
+            entry.released = true
             entry.playerView.player = null
             entry.player.release()
             container.removeView(entry.view)
@@ -225,6 +281,7 @@ internal class MultiPipManager(
 
     private fun removeWindow(entry: PipWindowEntry) {
         if (!windows.remove(entry)) return
+        entry.released = true
         entry.playerView.player = null
         entry.player.release()
         container.removeView(entry.view)
@@ -431,10 +488,15 @@ internal class MultiPipManager(
     private class PipWindowEntry(
         val id: Int,
         val view: FrameLayout,
-        val player: ExoPlayer,
+        var player: ExoPlayer,
         val playerView: PlayerView,
+        val mediaItem: MediaItem,
+        var decoderMode: AdaptivePlaybackSupport.DecoderMode,
+        val btnPlayPause: ImageButton,
         var isMuted: Boolean,
-        var isLooping: Boolean
+        var isLooping: Boolean,
+        var released: Boolean = false,
+        var notifiedSoftwareFallback: Boolean = false
     )
 
     companion object {
