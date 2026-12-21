@@ -99,4 +99,10 @@ class ContinueWatchingAndDiagnosticsTest {
         assertFalse(report.contains("/storage/emulated/0/Private"))
         assertFalse(report.contains("token=secret"))
     }
+
+    @Test
+    fun mainPlaybackNotificationIdDoesNotCollideWithMultiPipService() {
+        assertTrue(MainPlaybackService.NOTIFICATION_ID != 4102)
+        assertEquals("clip.mp4", PlaybackDiagnostics.sanitizeFileName("/storage/emulated/0/Secret/clip.mp4"))
+    }
 }

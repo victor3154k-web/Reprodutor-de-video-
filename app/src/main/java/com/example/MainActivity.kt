@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ComponentName
@@ -55,6 +56,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.CoroutineScope
@@ -203,6 +205,7 @@ class MainActivity : ComponentActivity() {
     private var currentPlaybackSpeed: Float = 1.0f
     private var isLoopEnabled: Boolean = false
     private var exoPlayer: ExoPlayer? = null
+    private var mediaSession: MediaSession? = null
     private var currentDecoderMode: AdaptivePlaybackSupport.DecoderMode = AdaptivePlaybackSupport.DecoderMode.HARDWARE_FIRST
     private var pendingExternalManagerForPip: Boolean = false
     private var pendingEmbeddedManagerForPip: Boolean = false
@@ -339,8 +342,10 @@ class MainActivity : ComponentActivity() {
         updatePipCountUi(totalPipCount())
         refreshLibrary()
 
+        val incomingAction = intent?.action
         handleIncomingIntent(intent)
-        if (intent?.action == Intent.ACTION_MAIN) {
+        if (incomingAction == Intent.ACTION_MAIN) {
+            restoreSavedQueueWithoutAutoplay()
             maybePromptOverlayOnFirstLaunch()
         }
     }
@@ -358,7 +363,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         saveCurrentPlaybackPosition()
-        exoPlayer?.pause()
+        val keepPlayingInBackground = !isFinishing &&
+            exoPlayer?.isPlaying == true &&
+            mediaSession != null &&
+            prefs.enginePreference != PlaybackPrefsStore.EnginePreference.CHROME
+        if (keepPlayingInBackground) {
+            MainPlaybackService.updateTitle(this, currentVideoName)
+        } else {
+            exoPlayer?.pause()
+        }
         multiPipManager.pauseAll()
         super.onPause()
     }
@@ -1131,13 +1144,86 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun restoreSavedQueueWithoutAutoplay() {
+        val (savedItems, savedIdx) = prefs.loadQueue()
+        if (savedItems.isEmpty()) return
+        queueManager.replace(savedItems, savedIdx)
+        updateQueueChipUi()
+        ioScope.launch {
+            val accessibleSet = savedItems
+                .filter { libraryRepository.isUriAccessible(it.uri) }
+                .map { it.uri.toString() }
+                .toSet()
+            withContext(Dispatchers.Main) {
+                val (accessible, skipped) = queueManager.filterAccessible {
+                    accessibleSet.contains(it.uri.toString())
+                }
+                if (accessible.isEmpty()) {
+                    prefs.clearSavedQueue()
+                    updateQueueChipUi()
+                    Toast.makeText(this@MainActivity, R.string.queue_all_inaccessible, Toast.LENGTH_SHORT).show()
+                    return@withContext
+                }
+                prefs.saveQueue(accessible, queueManager.currentIndex)
+                updateQueueChipUi()
+                if (skipped.isNotEmpty()) {
+                    val msg = if (skipped.size == 1) {
+                        getString(R.string.queue_skipped_inaccessible_format, 1)
+                    } else {
+                        getString(R.string.queue_skipped_inaccessible_plural, skipped.size)
+                    }
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(
+                        this@MainActivity,
+                        getString(R.string.queue_restored_toast, accessible.size),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
     private fun playQueue(
         items: List<PlaybackQueueManager.QueueItem>,
         startIndex: Int = 0,
         startPositionMs: Long = 0L,
         engineOverride: PlaybackPrefsStore.EnginePreference? = null
     ) {
+        if (items.isEmpty()) return
+        val targetUri = items.getOrNull(startIndex)?.uri
+        ioScope.launch {
+            val accessible = items.filter { libraryRepository.isUriAccessible(it.uri) }
+            val skippedCount = items.size - accessible.size
+            withContext(Dispatchers.Main) {
+                if (accessible.isEmpty()) {
+                    Toast.makeText(this@MainActivity, R.string.queue_all_inaccessible, Toast.LENGTH_LONG).show()
+                    return@withContext
+                }
+                if (skippedCount > 0) {
+                    val msg = if (skippedCount == 1) {
+                        getString(R.string.queue_skipped_inaccessible_format, 1)
+                    } else {
+                        getString(R.string.queue_skipped_inaccessible_plural, skippedCount)
+                    }
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                }
+                val resolvedIdx = targetUri?.let { uri -> accessible.indexOfFirst { it.uri == uri } }
+                    ?.takeIf { it >= 0 } ?: startIndex.coerceIn(0, accessible.lastIndex)
+                val adjustedStartPos = if (accessible[resolvedIdx].uri == targetUri) startPositionMs else 0L
+                startQueueInternal(accessible, resolvedIdx, adjustedStartPos, engineOverride)
+            }
+        }
+    }
+
+    private fun startQueueInternal(
+        items: List<PlaybackQueueManager.QueueItem>,
+        startIndex: Int,
+        startPositionMs: Long,
+        engineOverride: PlaybackPrefsStore.EnginePreference?
+    ) {
         val current = queueManager.replace(items, startIndex) ?: return
+        prefs.saveQueue(queueManager.snapshot(), queueManager.currentIndex)
         currentVideoUri = current.uri
         currentVideoName = current.displayName.ifBlank { displayNameFromUri(current.uri) }
         currentVideoMimeType = current.mimeType
@@ -1256,6 +1342,15 @@ class MainActivity : ComponentActivity() {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     playerGestureController.updatePlayPauseIcon(isPlaying)
                     if (isPlaying) playerGestureController.scheduleAutoHide()
+                    if (mediaSession != null) {
+                        MainPlaybackService.updateTitle(this@MainActivity, currentVideoName)
+                    }
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (mediaSession != null && playbackState == Player.STATE_READY) {
+                        MainPlaybackService.updateTitle(this@MainActivity, currentVideoName)
+                    }
                 }
 
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -1275,6 +1370,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     queueManager.syncCurrentIndex(idx)
+                    prefs.saveQueue(queueManager.snapshot(), queueManager.currentIndex)
                     queueManager.currentItem()?.let { nextItem ->
                         currentVideoUri = nextItem.uri
                         currentVideoName = nextItem.displayName
@@ -1282,6 +1378,9 @@ class MainActivity : ComponentActivity() {
                         tvPlayerVideoTitle.text = currentVideoName
                         updateQueueChipUi()
                         discoverMatchingSubtitlesAsync(nextItem.uri)
+                        if (mediaSession != null) {
+                            MainPlaybackService.updateTitle(this@MainActivity, currentVideoName)
+                        }
                     }
                 }
 
@@ -1347,7 +1446,54 @@ class MainActivity : ComponentActivity() {
 
         exoPlayer = player
         playerView.player = player
+        attachMainMediaSession(player)
         playerGestureController.startTicker()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun attachMainMediaSession(player: ExoPlayer) {
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val sessionActivityPi = PendingIntent.getActivity(
+            this,
+            20,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val session = runCatching {
+            MediaSession.Builder(this, player)
+                .setId("mediadoc_main")
+                .setSessionActivity(sessionActivityPi)
+                .build()
+        }.getOrElse { err ->
+            Log.w(TAG, "Falha ao criar MediaSession principal", err)
+            return
+        }
+        mediaSession = session
+        MainPlaybackService.attachAndSync(
+            context = this,
+            session = session,
+            rawTitle = currentVideoName,
+            callbacks = object : MainPlaybackService.SessionCallbacks {
+                override fun onPlayPause() {
+                    val p = exoPlayer ?: return
+                    if (p.isPlaying) p.pause() else p.play()
+                }
+
+                override fun onPrev() {
+                    stepPlaylist(-1)
+                }
+
+                override fun onNext() {
+                    stepPlaylist(1)
+                }
+
+                override fun onStop() {
+                    runOnUiThread { closePlayer() }
+                }
+            }
+        )
     }
 
     private fun closePlayer() {
@@ -1428,11 +1574,12 @@ class MainActivity : ComponentActivity() {
     private fun openQueueSheet() {
         PlayerSheetsHelper.showQueueSheet(
             activity = this,
-            queue = queueManager.snapshot(),
-            currentIndex = queueManager.currentIndex,
+            getQueue = { queueManager.snapshot() },
+            getCurrentIndex = { queueManager.currentIndex },
             onSelectIndex = { idx ->
                 val player = exoPlayer
                 val item = queueManager.selectIndex(idx) ?: return@showQueueSheet
+                prefs.saveQueue(queueManager.snapshot(), queueManager.currentIndex)
                 saveCurrentPlaybackPosition()
                 if (player != null && prefs.enginePreference != PlaybackPrefsStore.EnginePreference.CHROME) {
                     player.seekToDefaultPosition(idx)
@@ -1442,9 +1589,53 @@ class MainActivity : ComponentActivity() {
                     currentVideoMimeType = item.mimeType
                     tvPlayerVideoTitle.text = currentVideoName
                     updateQueueChipUi()
+                    if (mediaSession != null) {
+                        MainPlaybackService.updateTitle(this, currentVideoName)
+                    }
                 } else {
                     playQueue(queueManager.snapshot(), startIndex = idx, startPositionMs = 0L)
                 }
+            },
+            onMoveItem = { from, to ->
+                val moved = queueManager.moveItem(from, to)
+                if (moved) {
+                    if (prefs.enginePreference != PlaybackPrefsStore.EnginePreference.CHROME) {
+                        exoPlayer?.moveMediaItem(from, to)
+                    }
+                    prefs.saveQueue(queueManager.snapshot(), queueManager.currentIndex)
+                    updateQueueChipUi()
+                }
+                moved
+            },
+            onRemoveItem = { idx ->
+                val removedCurrent = idx == queueManager.currentIndex
+                val removed = queueManager.removeAt(idx) ?: return@showQueueSheet false
+                if (prefs.enginePreference != PlaybackPrefsStore.EnginePreference.CHROME) {
+                    exoPlayer?.removeMediaItem(idx)
+                }
+                activeSubtitleByUri.remove(removed.uri.toString())
+                Toast.makeText(this, R.string.queue_removed_toast, Toast.LENGTH_SHORT).show()
+                if (queueManager.size() == 0) {
+                    prefs.clearSavedQueue()
+                    updateQueueChipUi()
+                    if (isPlayerOpen) closePlayer()
+                } else {
+                    prefs.saveQueue(queueManager.snapshot(), queueManager.currentIndex)
+                    if (removedCurrent) {
+                        queueManager.currentItem()?.let { next ->
+                            currentVideoUri = next.uri
+                            currentVideoName = next.displayName
+                            currentVideoMimeType = next.mimeType
+                            tvPlayerVideoTitle.text = currentVideoName
+                            discoverMatchingSubtitlesAsync(next.uri)
+                            if (mediaSession != null) {
+                                MainPlaybackService.updateTitle(this, currentVideoName)
+                            }
+                        }
+                    }
+                    updateQueueChipUi()
+                }
+                true
             }
         )
     }
@@ -1456,10 +1647,12 @@ class MainActivity : ComponentActivity() {
         }
         val uriKey = currentVideoUri?.toString().orEmpty()
         val extras = externalSubtitlesByUri[uriKey].orEmpty()
+        val activeExternal = activeSubtitleByUri[uriKey]
         PlayerSheetsHelper.showSubtitlesSheet(
             activity = this,
             player = exoPlayer,
             externalSubtitles = extras,
+            activeExternalSubtitle = activeExternal,
             onAddExternalClick = {
                 try {
                     pickSubtitleLauncher.launch(arrayOf("*/*"))
@@ -1467,15 +1660,14 @@ class MainActivity : ComponentActivity() {
                     Toast.makeText(this, R.string.error_external_manager_unavailable, Toast.LENGTH_SHORT).show()
                 }
             },
-            onSelectExternalSubtitle = { entry -> applyExternalSubtitle(entry) }
+            onSelectExternalSubtitle = { entry -> applyExternalSubtitle(entry) },
+            onDisableExternalSubtitle = { disableExternalSubtitle() }
         )
     }
 
     private fun handleManualSubtitlePicked(uri: Uri) {
         val videoUri = currentVideoUri ?: return
-        runCatching {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+        ExternalSubtitleHelper.tryPersistReadPermission(contentResolver, uri)
         val entry = runCatching {
             ExternalSubtitleHelper.buildEntryFromUri(contentResolver, uri, currentVideoName)
         }.getOrElse {
@@ -1486,6 +1678,18 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, R.string.subtitles_invalid_format, Toast.LENGTH_LONG).show()
             return
         }
+        val compatibility = ExternalSubtitleHelper.checkEngineCompatibility(entry.mimeType, prefs.enginePreference)
+        when (compatibility) {
+            ExternalSubtitleHelper.SubtitleCompatibility.UNSUPPORTED_ENGINE -> {
+                Toast.makeText(this, R.string.subtitles_chrome_unsupported, Toast.LENGTH_LONG).show()
+                return
+            }
+            ExternalSubtitleHelper.SubtitleCompatibility.UNSUPPORTED_FORMAT -> {
+                Toast.makeText(this, R.string.subtitles_invalid_format, Toast.LENGTH_LONG).show()
+                return
+            }
+            else -> Unit
+        }
         val list = externalSubtitlesByUri.getOrPut(videoUri.toString()) { mutableListOf() }
         if (list.none { it.uri == entry.uri }) list.add(0, entry)
         applyExternalSubtitle(entry)
@@ -1493,16 +1697,23 @@ class MainActivity : ComponentActivity() {
 
     private fun applyExternalSubtitle(entry: ExternalSubtitleHelper.SubtitleEntry) {
         val videoUri = currentVideoUri ?: return
-        if (prefs.enginePreference == PlaybackPrefsStore.EnginePreference.CHROME) {
-            Toast.makeText(this, R.string.subtitles_chrome_unsupported, Toast.LENGTH_LONG).show()
-            return
+        when (ExternalSubtitleHelper.checkEngineCompatibility(entry.mimeType, prefs.enginePreference)) {
+            ExternalSubtitleHelper.SubtitleCompatibility.UNSUPPORTED_ENGINE -> {
+                Toast.makeText(this, R.string.subtitles_chrome_unsupported, Toast.LENGTH_LONG).show()
+                return
+            }
+            ExternalSubtitleHelper.SubtitleCompatibility.UNSUPPORTED_FORMAT -> {
+                Toast.makeText(this, R.string.subtitles_invalid_format, Toast.LENGTH_LONG).show()
+                return
+            }
+            ExternalSubtitleHelper.SubtitleCompatibility.PARTIAL -> {
+                Toast.makeText(this, R.string.subtitles_ssa_notice, Toast.LENGTH_LONG).show()
+            }
+            ExternalSubtitleHelper.SubtitleCompatibility.SUPPORTED -> {
+                Toast.makeText(this, getString(R.string.subtitles_added_toast, entry.displayName), Toast.LENGTH_SHORT).show()
+            }
         }
         activeSubtitleByUri[videoUri.toString()] = entry
-        if (entry.isSsaOrAss) {
-            Toast.makeText(this, R.string.subtitles_ssa_notice, Toast.LENGTH_LONG).show()
-        } else {
-            Toast.makeText(this, getString(R.string.subtitles_added_toast, entry.displayName), Toast.LENGTH_SHORT).show()
-        }
 
         val player = exoPlayer
         if (player != null) {
@@ -1521,6 +1732,27 @@ class MainActivity : ComponentActivity() {
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                     .build()
             }
+        }
+    }
+
+    private fun disableExternalSubtitle() {
+        val videoUri = currentVideoUri ?: return
+        val removed = activeSubtitleByUri.remove(videoUri.toString()) ?: return
+        Toast.makeText(this, R.string.subtitles_external_disabled_toast, Toast.LENGTH_SHORT).show()
+        val list = externalSubtitlesByUri.getOrPut(videoUri.toString()) { mutableListOf() }
+        if (list.none { it.uri == removed.uri }) list.add(0, removed)
+
+        val player = exoPlayer
+        if (player != null) {
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            val shouldPlay = player.playWhenReady
+            startExoPlayer(
+                startIndex = queueManager.currentIndex.coerceAtLeast(0),
+                startPositionMs = pos,
+                playWhenReady = shouldPlay,
+                overrideMode = currentDecoderMode,
+                notifiedFallback = true
+            )
         }
     }
 
@@ -1682,7 +1914,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openInChromeCustomTabs(uri: Uri) {
-        exoPlayer?.pause()
+        releasePlayer()
+        Toast.makeText(this, R.string.media_session_chrome_unsupported, Toast.LENGTH_SHORT).show()
         if (tryLaunchChromeIntentDispatcher(uri)) return
 
         ioScope.launch {
@@ -1980,6 +2213,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun releasePlayer() {
+        mediaSession?.release()
+        mediaSession = null
+        MainPlaybackService.detachAndStop(this)
         playerView.player = null
         exoPlayer?.release()
         exoPlayer = null

@@ -1,6 +1,9 @@
 package com.example
 
+import android.content.Context
+import android.net.Uri
 import androidx.media3.common.MimeTypes
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -58,5 +61,45 @@ class ExternalSubtitleHelperTest {
         )
         assertTrue(matches.all { it.isAutoDetected })
         assertTrue(matches.first { it.displayName.endsWith(".ass") }.isSsaOrAss)
+    }
+
+    @Test
+    fun evaluatesEngineCompatibilityMatrixCorrectly() {
+        assertEquals(
+            ExternalSubtitleHelper.SubtitleCompatibility.SUPPORTED,
+            ExternalSubtitleHelper.checkEngineCompatibility(MimeTypes.APPLICATION_SUBRIP, PlaybackPrefsStore.EnginePreference.AUTO)
+        )
+        assertEquals(
+            ExternalSubtitleHelper.SubtitleCompatibility.SUPPORTED,
+            ExternalSubtitleHelper.checkEngineCompatibility(MimeTypes.TEXT_VTT, PlaybackPrefsStore.EnginePreference.HARDWARE)
+        )
+        assertEquals(
+            ExternalSubtitleHelper.SubtitleCompatibility.PARTIAL,
+            ExternalSubtitleHelper.checkEngineCompatibility(MimeTypes.TEXT_SSA, PlaybackPrefsStore.EnginePreference.FFMPEG)
+        )
+        assertEquals(
+            ExternalSubtitleHelper.SubtitleCompatibility.UNSUPPORTED_ENGINE,
+            ExternalSubtitleHelper.checkEngineCompatibility(MimeTypes.APPLICATION_SUBRIP, PlaybackPrefsStore.EnginePreference.CHROME)
+        )
+        assertEquals(
+            ExternalSubtitleHelper.SubtitleCompatibility.UNSUPPORTED_FORMAT,
+            ExternalSubtitleHelper.checkEngineCompatibility("text/plain", PlaybackPrefsStore.EnginePreference.AUTO)
+        )
+    }
+
+    @Test
+    fun preservesContentUriWithoutConvertingToFilePathAndPersistsSafely() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val contentUri = Uri.parse("content://com.example.docs/document/filme.pt-BR.srt")
+        val entry = ExternalSubtitleHelper.buildEntryFromUri(context.contentResolver, contentUri, "filme.mp4")
+
+        assertEquals(contentUri, entry?.uri)
+        assertEquals("content", entry?.uri?.scheme)
+        assertEquals(MimeTypes.APPLICATION_SUBRIP, entry?.mimeType)
+        assertEquals("pt-BR", entry?.language)
+
+        // file:// não deve chamar takePersistableUriPermission
+        val fileUri = Uri.parse("file:///tmp/filme.srt")
+        assertFalse(ExternalSubtitleHelper.tryPersistReadPermission(context.contentResolver, fileUri))
     }
 }

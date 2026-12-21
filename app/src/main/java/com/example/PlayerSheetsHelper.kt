@@ -484,39 +484,60 @@ internal object PlayerSheetsHelper {
 
     fun showQueueSheet(
         activity: Activity,
-        queue: List<PlaybackQueueManager.QueueItem>,
-        currentIndex: Int,
-        onSelectIndex: (Int) -> Unit
+        getQueue: () -> List<PlaybackQueueManager.QueueItem>,
+        getCurrentIndex: () -> Int,
+        onSelectIndex: (Int) -> Unit,
+        onMoveItem: (from: Int, to: Int) -> Boolean,
+        onRemoveItem: (index: Int) -> Boolean
     ) {
-        val subtitle = if (queue.isNotEmpty()) {
-            val shownIdx = (currentIndex + 1).coerceIn(1, queue.size)
-            activity.getString(R.string.queue_subtitle_format, shownIdx, queue.size)
-        } else {
-            null
-        }
         val sheet = OneUiBottomSheet(
             context = activity,
             title = activity.getString(R.string.sheet_queue_title),
-            subtitle = subtitle,
             darkSurface = true
         )
-        if (queue.isEmpty()) {
-            sheet.addInfoRow(
-                activity.getString(R.string.sheet_queue_title),
-                activity.getString(R.string.queue_empty)
-            )
-            sheet.show()
-            return
+
+        fun render() {
+            sheet.clearContent()
+            val queue = getQueue()
+            val currentIndex = getCurrentIndex()
+            val subtitle = if (queue.isNotEmpty()) {
+                val shownIdx = (currentIndex + 1).coerceIn(1, queue.size)
+                activity.getString(R.string.queue_subtitle_format, shownIdx, queue.size)
+            } else {
+                null
+            }
+            sheet.updateSubtitle(subtitle)
+
+            if (queue.isEmpty()) {
+                sheet.addInfoRow(
+                    activity.getString(R.string.sheet_queue_title),
+                    activity.getString(R.string.queue_empty)
+                )
+                return
+            }
+
+            queue.forEachIndexed { idx, item ->
+                sheet.addQueueRow(
+                    title = "${idx + 1}. ${PlaybackDiagnostics.sanitizeFileName(item.displayName)}",
+                    subtitle = item.sourceFolder?.takeIf { it.isNotBlank() } ?: item.mimeType,
+                    selected = idx == currentIndex,
+                    canMoveUp = idx > 0,
+                    canMoveDown = idx < queue.lastIndex,
+                    onSelect = { onSelectIndex(idx) },
+                    onMoveUp = {
+                        if (onMoveItem(idx, idx - 1)) render()
+                    },
+                    onMoveDown = {
+                        if (onMoveItem(idx, idx + 1)) render()
+                    },
+                    onRemove = {
+                        if (onRemoveItem(idx)) render()
+                    }
+                )
+            }
         }
-        queue.forEachIndexed { idx, item ->
-            sheet.addOption(
-                title = "${idx + 1}. ${item.displayName}",
-                subtitle = item.sourceFolder?.takeIf { it.isNotBlank() } ?: item.mimeType,
-                iconRes = if (idx == currentIndex) R.drawable.ic_play else R.drawable.ic_play_film,
-                selected = idx == currentIndex,
-                onClick = { onSelectIndex(idx) }
-            )
-        }
+
+        render()
         sheet.show()
     }
 
@@ -525,8 +546,10 @@ internal object PlayerSheetsHelper {
         activity: Activity,
         player: ExoPlayer?,
         externalSubtitles: List<ExternalSubtitleHelper.SubtitleEntry>,
+        activeExternalSubtitle: ExternalSubtitleHelper.SubtitleEntry?,
         onAddExternalClick: () -> Unit,
-        onSelectExternalSubtitle: (ExternalSubtitleHelper.SubtitleEntry) -> Unit
+        onSelectExternalSubtitle: (ExternalSubtitleHelper.SubtitleEntry) -> Unit,
+        onDisableExternalSubtitle: () -> Unit
     ) {
         val sheet = OneUiBottomSheet(
             context = activity,
@@ -540,6 +563,15 @@ internal object PlayerSheetsHelper {
             iconRes = R.drawable.ic_add,
             onClick = onAddExternalClick
         )
+
+        if (activeExternalSubtitle != null) {
+            sheet.addOption(
+                title = activity.getString(R.string.subtitles_disable_external),
+                subtitle = activity.getString(R.string.subtitles_disable_external_desc),
+                iconRes = R.drawable.ic_close,
+                onClick = onDisableExternalSubtitle
+            )
+        }
 
         val groups = player?.currentTracks?.groups?.filter { it.type == C.TRACK_TYPE_TEXT }.orEmpty()
         if (player != null && groups.isNotEmpty()) {
@@ -597,11 +629,13 @@ internal object PlayerSheetsHelper {
                 val subtitleDesc = buildList {
                     add(badge)
                     sub.language?.takeIf { it.isNotBlank() }?.let { add(it.uppercase(Locale.ROOT)) }
+                    if (sub.isSsaOrAss) add(activity.getString(R.string.subtitles_partial_badge))
                 }.joinToString(" · ")
                 sheet.addOption(
                     title = sub.displayName,
                     subtitle = subtitleDesc,
                     iconRes = R.drawable.ic_subtitles,
+                    selected = activeExternalSubtitle?.uri == sub.uri,
                     onClick = { onSelectExternalSubtitle(sub) }
                 )
             }

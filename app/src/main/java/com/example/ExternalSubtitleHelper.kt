@@ -119,6 +119,46 @@ internal object ExternalSubtitleHelper {
         )
     }
 
+    enum class SubtitleCompatibility {
+        SUPPORTED,
+        PARTIAL,
+        UNSUPPORTED_ENGINE,
+        UNSUPPORTED_FORMAT
+    }
+
+    /**
+     * Avalia a compatibilidade de um MIME de legenda com o motor selecionado.
+     * Mantém o vídeo tocando e orienta o usuário quando houver limitação.
+     */
+    fun checkEngineCompatibility(
+        mimeType: String?,
+        engine: PlaybackPrefsStore.EnginePreference
+    ): SubtitleCompatibility {
+        if (engine == PlaybackPrefsStore.EnginePreference.CHROME) {
+            return SubtitleCompatibility.UNSUPPORTED_ENGINE
+        }
+        return when (mimeType) {
+            MimeTypes.APPLICATION_SUBRIP, MimeTypes.TEXT_VTT -> SubtitleCompatibility.SUPPORTED
+            MimeTypes.TEXT_SSA -> SubtitleCompatibility.PARTIAL
+            else -> SubtitleCompatibility.UNSUPPORTED_FORMAT
+        }
+    }
+
+    /**
+     * Tenta persistir a permissão de leitura da URI (`content://`) quando o provedor suporta.
+     * Nunca converte a URI em caminho físico.
+     */
+    fun tryPersistReadPermission(contentResolver: ContentResolver, uri: Uri): Boolean {
+        if (!uri.scheme.equals("content", ignoreCase = true)) return false
+        return runCatching {
+            contentResolver.takePersistableUriPermission(
+                uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            true
+        }.getOrDefault(false)
+    }
+
     fun toMedia3Configuration(entry: SubtitleEntry, selectAsDefault: Boolean): MediaItem.SubtitleConfiguration {
         return MediaItem.SubtitleConfiguration.Builder(entry.uri)
             .setMimeType(entry.mimeType)

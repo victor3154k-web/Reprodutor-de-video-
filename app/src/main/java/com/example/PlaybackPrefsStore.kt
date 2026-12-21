@@ -179,6 +179,60 @@ internal class PlaybackPrefsStore(context: Context) {
         prefs.edit().remove(KEY_HISTORY).apply()
     }
 
+    fun saveQueue(items: List<PlaybackQueueManager.QueueItem>, currentIndex: Int) {
+        val trimmed = items.take(MAX_SAVED_QUEUE_ITEMS)
+        if (trimmed.isEmpty()) {
+            prefs.edit().remove(KEY_SAVED_QUEUE).remove(KEY_SAVED_QUEUE_INDEX).apply()
+            return
+        }
+        val array = JSONArray()
+        trimmed.forEach { item ->
+            array.put(
+                JSONObject().apply {
+                    put("uri", item.uri.toString())
+                    put("name", item.displayName)
+                    put("mime", item.mimeType ?: "")
+                    put("folder", item.sourceFolder ?: "")
+                }
+            )
+        }
+        val safeIdx = currentIndex.coerceIn(0, trimmed.lastIndex)
+        prefs.edit()
+            .putString(KEY_SAVED_QUEUE, array.toString())
+            .putInt(KEY_SAVED_QUEUE_INDEX, safeIdx)
+            .apply()
+    }
+
+    fun loadQueue(): Pair<List<PlaybackQueueManager.QueueItem>, Int> {
+        val raw = prefs.getString(KEY_SAVED_QUEUE, null) ?: return emptyList<PlaybackQueueManager.QueueItem>() to -1
+        val items = runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val uriStr = obj.optString("uri")
+                    if (uriStr.isBlank()) continue
+                    val parsed = android.net.Uri.parse(uriStr)
+                    add(
+                        PlaybackQueueManager.QueueItem(
+                            uri = parsed,
+                            displayName = obj.optString("name", "Vídeo"),
+                            mimeType = obj.optString("mime").takeIf { it.isNotBlank() },
+                            sourceFolder = obj.optString("folder").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+        if (items.isEmpty()) return emptyList<PlaybackQueueManager.QueueItem>() to -1
+        val idx = prefs.getInt(KEY_SAVED_QUEUE_INDEX, 0).coerceIn(0, items.lastIndex)
+        return items to idx
+    }
+
+    fun clearSavedQueue() {
+        prefs.edit().remove(KEY_SAVED_QUEUE).remove(KEY_SAVED_QUEUE_INDEX).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "mediadoc_app_prefs"
         private const val KEY_ENGINE = "engine_preference"
@@ -190,7 +244,10 @@ internal class PlaybackPrefsStore(context: Context) {
         private const val KEY_OVERLAY_PROMPT_SHOWN = "overlay_prompt_shown"
         private const val KEY_FAVORITES = "favorite_uris"
         private const val KEY_HISTORY = "playback_history_json"
+        private const val KEY_SAVED_QUEUE = "saved_queue_json"
+        private const val KEY_SAVED_QUEUE_INDEX = "saved_queue_index"
         const val MAX_HISTORY_ITEMS = 40
+        const val MAX_SAVED_QUEUE_ITEMS = 100
         const val MIN_RESUME_POSITION_MS = 3_000L
         const val END_MARGIN_MS = 4_000L
         const val MAX_CONTINUE_PERCENT = 95

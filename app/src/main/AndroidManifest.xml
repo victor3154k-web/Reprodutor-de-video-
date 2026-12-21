@@ -95,6 +95,12 @@
             android:name=".MultiPipOverlayService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Serviço leve de notificação de mídia para controles em segundo plano / tela bloqueada -->
+        <service
+            android:name=".MainPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 
 </manifest>

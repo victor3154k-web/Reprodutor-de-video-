@@ -346,6 +346,29 @@
     <string name="diag_err_generic">Ocorreu um problema durante a reprodução deste vídeo.</string>
     <string name="diag_decoder_mode_label">Decoder ativo</string>
 
+    <!-- Fila avançada (reordenar, remover, persistência, URIs inválidas) -->
+    <string name="cd_queue_move_up">Mover vídeo para cima na fila</string>
+    <string name="cd_queue_move_down">Mover vídeo para baixo na fila</string>
+    <string name="cd_queue_remove">Remover vídeo da fila</string>
+    <string name="queue_removed_toast">Item removido da fila.</string>
+    <string name="queue_skipped_inaccessible_format">%1$d item inacessível foi ignorado na fila.</string>
+    <string name="queue_skipped_inaccessible_plural">%1$d itens inacessíveis foram ignorados na fila.</string>
+    <string name="queue_restored_toast">Fila anterior restaurada (%1$d vídeos).</string>
+    <string name="queue_all_inaccessible">Os vídeos salvos na fila não estão mais acessíveis.</string>
+
+    <!-- Controles de mídia em segundo plano (MediaSession) -->
+    <string name="media_notif_channel_name">Controles de reprodução</string>
+    <string name="media_notif_channel_desc">Exibe play/pause, anterior e próximo na notificação e na tela bloqueada.</string>
+    <string name="media_state_playing">Reproduzindo</string>
+    <string name="media_state_paused">Pausado</string>
+    <string name="media_session_chrome_unsupported">O motor Chrome não permite controles pela notificação ou tela bloqueada.</string>
+
+    <!-- Legendas externas avançadas -->
+    <string name="subtitles_disable_external">Desativar legenda externa</string>
+    <string name="subtitles_disable_external_desc">Mantém as faixas incorporadas do vídeo disponíveis.</string>
+    <string name="subtitles_external_disabled_toast">Legenda externa desativada.</string>
+    <string name="subtitles_partial_badge">Suporte parcial</string>
+
     <string name="close">Fechar</string>
     <string name="cancel">Cancelar</string>
     <string name="ok">OK</string>

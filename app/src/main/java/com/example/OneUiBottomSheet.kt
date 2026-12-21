@@ -271,6 +271,91 @@ internal class OneUiBottomSheet(
         return this
     }
 
+    fun clearContent(): OneUiBottomSheet {
+        contentLayout.removeAllViews()
+        return this
+    }
+
+    fun updateSubtitle(subtitle: CharSequence?): OneUiBottomSheet {
+        if (!subtitle.isNullOrBlank()) {
+            tvSubtitle.text = subtitle
+            tvSubtitle.visibility = View.VISIBLE
+        } else {
+            tvSubtitle.visibility = View.GONE
+        }
+        return this
+    }
+
+    fun addQueueRow(
+        title: CharSequence,
+        subtitle: CharSequence?,
+        selected: Boolean,
+        canMoveUp: Boolean,
+        canMoveDown: Boolean,
+        onSelect: () -> Unit,
+        onMoveUp: () -> Unit,
+        onMoveDown: () -> Unit,
+        onRemove: () -> Unit
+    ): OneUiBottomSheet {
+        val row = inflater.inflate(R.layout.item_queue_option, contentLayout, false)
+        val ivIcon = row.findViewById<ImageView>(R.id.ivQueueIcon)
+        val tvTitle = row.findViewById<TextView>(R.id.tvQueueTitle)
+        val tvSub = row.findViewById<TextView>(R.id.tvQueueSubtitle)
+        val btnUp = row.findViewById<ImageButton>(R.id.btnQueueMoveUp)
+        val btnDown = row.findViewById<ImageButton>(R.id.btnQueueMoveDown)
+        val btnRemove = row.findViewById<ImageButton>(R.id.btnQueueRemove)
+
+        val accent = ContextCompat.getColor(context, R.color.accent_primary)
+        val primaryText = ContextCompat.getColor(
+            context,
+            if (darkSurface) R.color.player_text_primary else R.color.text_primary
+        )
+        val secondaryText = ContextCompat.getColor(
+            context,
+            if (darkSurface) R.color.player_text_secondary else R.color.text_secondary
+        )
+
+        row.setBackgroundResource(
+            when {
+                darkSurface && selected -> R.drawable.bg_player_pill_active
+                darkSurface -> R.drawable.bg_player_pill
+                selected -> R.drawable.bg_selected_card
+                else -> R.drawable.bg_list_item
+            }
+        )
+        ivIcon.setImageResource(if (selected) R.drawable.ic_play else R.drawable.ic_play_film)
+        ivIcon.setColorFilter(if (selected) accent else primaryText)
+        tvTitle.text = title
+        tvTitle.setTextColor(if (selected) accent else primaryText)
+        if (!subtitle.isNullOrBlank()) {
+            tvSub.text = subtitle
+            tvSub.setTextColor(secondaryText)
+            tvSub.visibility = View.VISIBLE
+        }
+
+        btnUp.isEnabled = canMoveUp
+        btnUp.alpha = if (canMoveUp) 1f else 0.3f
+        btnUp.setOnClickListener { onMoveUp() }
+
+        btnDown.isEnabled = canMoveDown
+        btnDown.alpha = if (canMoveDown) 1f else 0.3f
+        btnDown.setOnClickListener { onMoveDown() }
+
+        btnRemove.setOnClickListener { onRemove() }
+
+        val lp = (row.layoutParams as LinearLayout.LayoutParams).apply {
+            bottomMargin = (8 * density).toInt()
+        }
+        row.layoutParams = lp
+
+        row.setOnClickListener {
+            onSelect()
+            dismiss()
+        }
+        contentLayout.addView(row)
+        return this
+    }
+
     fun show() {
         dialog.show()
     }

@@ -16,9 +16,9 @@ android {
     applicationId = "com.aistudio.mediadocplayer.qxrtvm"
     minSdk = 24
     targetSdk = 37
-    // Incrementar versionCode e o sufixo alpha (ex.: 1.0.alpha.8) a cada mudança no app.
-    versionCode = 8
-    versionName = "1.0.alpha.8"
+    // Incrementar versionCode e o sufixo alpha (ex.: 1.0.alpha.9) a cada mudança no app.
+    versionCode = 9
+    versionName = "1.0.alpha.9"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -92,6 +92,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.ui)
+  implementation(libs.androidx.media3.session)
   implementation(libs.jellyfin.media3.ffmpeg.decoder)
   implementation(libs.kotlinx.coroutines.android)
   // implementation(libs.kotlinx.coroutines.core)
