@@ -1,19 +1,26 @@
 package com.example
 
+import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Log
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -120,6 +127,11 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var btnSelectVideo: LinearLayout
     private lateinit var btnChangeVideo: LinearLayout
+    private lateinit var btnOpenFileManager: LinearLayout
+    private lateinit var btnPlayerFileManager: LinearLayout
+    private lateinit var tvAppVersion: TextView
+    private lateinit var fileManagerRoot: View
+    private lateinit var fileManagerController: EmbeddedFileManagerController
     private lateinit var btnEmptyMultiPip: LinearLayout
     private lateinit var btnEmptyCloseAllPip: LinearLayout
     private lateinit var tvEmptyCloseAllPip: TextView
@@ -135,6 +147,9 @@ class MainActivity : ComponentActivity() {
     private var isLoopEnabled: Boolean = false
     private var isFullscreen: Boolean = false
     private var currentVideoUri: Uri? = null
+    private var currentVideoMimeType: String? = null
+    private var pendingExternalManagerForPip: Boolean = false
+    private var pendingEmbeddedManagerForPip: Boolean = false
     private var exoPlayer: ExoPlayer? = null
 
     // Escopo dedicado de I/O para o servidor HTTP local (fallback do Custom Tabs)
@@ -173,10 +188,72 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-    // Intercepta o botão Voltar para sair da tela cheia antes de fechar o aplicativo
+    // Seletor de pasta SAF para o gerenciador de arquivos embutido (zero permissão ampla)
+    private val openDocumentTreeLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri: Uri? ->
+            if (treeUri != null) {
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }.onFailure { error ->
+                    Log.w(TAG, "Permissão persistente recusada para $treeUri", error)
+                }
+                fileManagerController.setRootFolder(treeUri)
+            }
+        }
+
+    // Seletor universal para abrir outros gerenciadores de arquivos instalados (aceita */* e múltiplos)
+    private val openExternalFileManagerLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val targetMultiPip = pendingExternalManagerForPip
+            pendingExternalManagerForPip = false
+            val data = result.data ?: return@registerForActivityResult
+
+            val uris = buildList {
+                val clip = data.clipData
+                if (clip != null && clip.itemCount > 0) {
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i).uri?.let { add(it) }
+                    }
+                } else {
+                    data.data?.let { add(it) }
+                }
+            }
+
+            if (uris.isEmpty()) {
+                Toast.makeText(this, R.string.error_no_video_uri, Toast.LENGTH_SHORT).show()
+                return@registerForActivityResult
+            }
+
+            if ((data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
+                uris.forEach { uri ->
+                    runCatching {
+                        contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                }
+            }
+
+            if (targetMultiPip) {
+                inspectAndOpenInMultiPip(uris)
+            } else {
+                inspectAndPlayUri(uris.first(), hintMimeType = null, showDetectionToast = true)
+            }
+        }
+
+    // Intercepta o botão Voltar para sair da tela cheia ou navegar no gerenciador embutido
     private val backPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
-            setFullscreen(false)
+            when {
+                isFullscreen -> setFullscreen(false)
+                ::fileManagerController.isInitialized && fileManagerController.isVisible() -> {
+                    fileManagerController.navigateBack()
+                }
+            }
         }
     }
 
@@ -188,9 +265,47 @@ class MainActivity : ComponentActivity() {
         localVideoServer = LocalHttpVideoServer(contentResolver, serverScope)
 
         bindViews()
+        tvAppVersion.text = getString(R.string.app_version_format, BuildConfig.VERSION_NAME)
         multiPipManager = MultiPipManager(this, multiPipContainer) { count ->
             updatePipCountUi(count)
         }
+        fileManagerController = EmbeddedFileManagerController(
+            context = this,
+            rootView = fileManagerRoot,
+            scope = serverScope,
+            onRequestPickFolder = { openEmbeddedFolderPicker() },
+            onRequestOpenExternal = { openExternalFileManager(forMultiPip = pendingEmbeddedManagerForPip) },
+            onOpenVideo = { uri, detectedMime, _ ->
+                if (pendingEmbeddedManagerForPip) {
+                    multiPipManager.addWindow(
+                        uri = uri,
+                        preferFfmpeg = (selectedEngine == PlaybackEngine.EXOPLAYER_FFMPEG),
+                        loopEnabled = true,
+                        playWhenReady = true,
+                        mimeType = detectedMime
+                    )
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    Toast.makeText(this, R.string.toast_pip_added, Toast.LENGTH_SHORT).show()
+                } else {
+                    fileManagerController.close()
+                    currentVideoUri = uri
+                    currentVideoMimeType = detectedMime
+                    playWithSelectedEngine(uri, startPositionMs = 0L, playWhenReady = true, mimeType = detectedMime)
+                }
+            },
+            onOpenVideoInPip = { uri, detectedMime, _ ->
+                multiPipManager.addWindow(
+                    uri = uri,
+                    preferFfmpeg = (selectedEngine == PlaybackEngine.EXOPLAYER_FFMPEG),
+                    loopEnabled = true,
+                    playWhenReady = true,
+                    mimeType = detectedMime
+                )
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                Toast.makeText(this, R.string.toast_pip_added, Toast.LENGTH_SHORT).show()
+            },
+            onVisibilityChanged = { updateBackPressedEnabled() }
+        )
         setupWindowInsets()
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
 
@@ -273,6 +388,10 @@ class MainActivity : ComponentActivity() {
 
         btnSelectVideo = findViewById(R.id.btnSelectVideo)
         btnChangeVideo = findViewById(R.id.btnChangeVideo)
+        btnOpenFileManager = findViewById(R.id.btnOpenFileManager)
+        btnPlayerFileManager = findViewById(R.id.btnPlayerFileManager)
+        tvAppVersion = findViewById(R.id.tvAppVersion)
+        fileManagerRoot = findViewById(R.id.fileManagerRoot)
         btnEmptyMultiPip = findViewById(R.id.btnEmptyMultiPip)
         btnEmptyCloseAllPip = findViewById(R.id.btnEmptyCloseAllPip)
         tvEmptyCloseAllPip = findViewById(R.id.tvEmptyCloseAllPip)
@@ -297,10 +416,12 @@ class MainActivity : ComponentActivity() {
         btnEmptyLoop.setOnClickListener { toggleLoop() }
         btnPlayerLoop.setOnClickListener { toggleLoop() }
 
-        btnSelectVideo.setOnClickListener { openVideoPicker() }
-        btnChangeVideo.setOnClickListener { openVideoPicker() }
-        btnEmptyMultiPip.setOnClickListener { openMultiPipPicker() }
-        btnPlayerMultiPip.setOnClickListener { openMultiPipPicker() }
+        btnSelectVideo.setOnClickListener { showVideoSourceChooser(isMultiPip = false) }
+        btnChangeVideo.setOnClickListener { showVideoSourceChooser(isMultiPip = false) }
+        btnOpenFileManager.setOnClickListener { openEmbeddedFileManager(forMultiPip = false) }
+        btnPlayerFileManager.setOnClickListener { openEmbeddedFileManager(forMultiPip = false) }
+        btnEmptyMultiPip.setOnClickListener { showVideoSourceChooser(isMultiPip = true) }
+        btnPlayerMultiPip.setOnClickListener { showVideoSourceChooser(isMultiPip = true) }
         btnFloatCurrentPip.setOnClickListener { floatCurrentVideoToPip() }
         btnEmptyCloseAllPip.setOnClickListener { multiPipManager.closeAll() }
         btnCloseAllPip.setOnClickListener { multiPipManager.closeAll() }
@@ -329,6 +450,12 @@ class MainActivity : ComponentActivity() {
                 right = baseEmptyRight + bars.right,
                 bottom = baseEmptyBottom + bars.bottom
             )
+            fileManagerRoot.updatePadding(
+                left = bars.left,
+                top = bars.top,
+                right = bars.right,
+                bottom = bars.bottom
+            )
             if (!isFullscreen) {
                 playerTopBar.updatePadding(
                     left = baseTopBarLeft + bars.left,
@@ -352,6 +479,142 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Diálogo unificado para Selecionar vídeo e Multi-PiP, mantendo "Outros apps"
+     * e o gerenciador embutido organizados dentro do fluxo de escolha.
+     */
+    private fun showVideoSourceChooser(isMultiPip: Boolean) {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val contentView = layoutInflater.inflate(R.layout.dialog_source_chooser, null)
+        dialog.setContentView(contentView)
+
+        val tvTitle = contentView.findViewById<TextView>(R.id.tvChooserTitle)
+        val tvSubtitle = contentView.findViewById<TextView>(R.id.tvChooserSubtitle)
+        val tvGalleryDesc = contentView.findViewById<TextView>(R.id.tvOptionGalleryDesc)
+        val tvExternalDesc = contentView.findViewById<TextView>(R.id.tvOptionExternalDesc)
+        val btnClose = contentView.findViewById<ImageButton>(R.id.btnChooserClose)
+        val optGallery = contentView.findViewById<View>(R.id.optionSourceGallery)
+        val optEmbedded = contentView.findViewById<View>(R.id.optionSourceEmbedded)
+        val optExternal = contentView.findViewById<View>(R.id.optionSourceExternal)
+
+        if (isMultiPip) {
+            tvTitle.setText(R.string.source_title_multi_pip)
+            tvSubtitle.setText(R.string.source_subtitle_multi_pip)
+            tvGalleryDesc.setText(R.string.source_gallery_desc_multi)
+            tvExternalDesc.setText(R.string.source_external_desc_multi)
+        } else {
+            tvTitle.setText(R.string.source_title_single)
+            tvSubtitle.setText(R.string.source_subtitle_single)
+            tvGalleryDesc.setText(R.string.source_gallery_desc_single)
+            tvExternalDesc.setText(R.string.source_external_desc_single)
+        }
+
+        btnClose.setOnClickListener { dialog.dismiss() }
+        optGallery.setOnClickListener {
+            dialog.dismiss()
+            if (isMultiPip) openMultiPipPicker() else openVideoPicker()
+        }
+        optEmbedded.setOnClickListener {
+            dialog.dismiss()
+            openEmbeddedFileManager(forMultiPip = isMultiPip)
+        }
+        optExternal.setOnClickListener {
+            dialog.dismiss()
+            openExternalFileManager(forMultiPip = isMultiPip)
+        }
+
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            val width = (resources.displayMetrics.widthPixels * 0.90f)
+                .toInt()
+                .coerceAtMost((420 * resources.displayMetrics.density).toInt())
+            setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        dialog.show()
+    }
+
+    private fun openEmbeddedFileManager(forMultiPip: Boolean) {
+        pendingEmbeddedManagerForPip = forMultiPip
+        if (isFullscreen) setFullscreen(false)
+        fileManagerController.open()
+    }
+
+    private fun openEmbeddedFolderPicker() {
+        try {
+            openDocumentTreeLauncher.launch(null)
+        } catch (e: ActivityNotFoundException) {
+            Log.e(TAG, "Seletor de pastas SAF indisponível", e)
+            Toast.makeText(this, R.string.error_external_manager_unavailable, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /**
+     * Abre outros gerenciadores de arquivos instalados no dispositivo (ACTION_GET_CONTENT com * / *),
+     * permitindo selecionar vídeos mesmo com extensões alteradas (.bin, .dat, sem extensão).
+     */
+    private fun openExternalFileManager(forMultiPip: Boolean) {
+        pendingExternalManagerForPip = forMultiPip
+        val getContentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (forMultiPip) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        val chooser = Intent.createChooser(
+            getContentIntent,
+            getString(R.string.chooser_external_manager)
+        )
+        try {
+            openExternalFileManagerLauncher.launch(chooser)
+        } catch (_: ActivityNotFoundException) {
+            val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "*/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                )
+                if (forMultiPip) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+            runCatching {
+                openExternalFileManagerLauncher.launch(openDocIntent)
+            }.onFailure {
+                pendingExternalManagerForPip = false
+                Toast.makeText(this, R.string.error_external_manager_unavailable, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun inspectAndOpenInMultiPip(uris: List<Uri>) {
+        serverScope.launch {
+            val resolvedItems = uris.map { uri ->
+                val detected = VideoSignatureDetector.detect(contentResolver, uri)
+                uri to detected?.mimeType
+            }
+            withContext(Dispatchers.Main) {
+                val preferFfmpeg = (selectedEngine == PlaybackEngine.EXOPLAYER_FFMPEG)
+                resolvedItems.forEach { (uri, detectedMime) ->
+                    multiPipManager.addWindow(
+                        uri = uri,
+                        preferFfmpeg = preferFfmpeg,
+                        loopEnabled = true,
+                        playWhenReady = true,
+                        mimeType = detectedMime
+                    )
+                }
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val msg = if (resolvedItems.size == 1) {
+                    getString(R.string.toast_pip_added)
+                } else {
+                    getString(R.string.toast_multi_pip_added, resolvedItems.size)
+                }
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun openMultiPipPicker() {
         try {
             pickMultipleVideosLauncher.launch(
@@ -361,6 +624,11 @@ class MainActivity : ComponentActivity() {
             Log.e(TAG, "Seletor múltiplo indisponível", e)
             Toast.makeText(this, R.string.error_picker_unavailable, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun updateBackPressedEnabled() {
+        backPressedCallback.isEnabled =
+            isFullscreen || (::fileManagerController.isInitialized && fileManagerController.isVisible())
     }
 
     /**
@@ -386,7 +654,8 @@ class MainActivity : ComponentActivity() {
             startPositionMs = resumePos,
             loopEnabled = isLoopEnabled,
             playWhenReady = wasPlaying,
-            startMuted = false
+            startMuted = false,
+            mimeType = currentVideoMimeType
         )
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         Toast.makeText(this, R.string.toast_pip_added, Toast.LENGTH_SHORT).show()
@@ -420,10 +689,45 @@ class MainActivity : ComponentActivity() {
         if (uri != null) {
             val scheme = uri.scheme?.lowercase(Locale.ROOT)
             if (scheme == "content" || scheme == "file") {
-                currentVideoUri = uri
-                playWithSelectedEngine(uri, startPositionMs = 0L, playWhenReady = true)
+                inspectAndPlayUri(uri, hintMimeType = intent.type, showDetectionToast = true)
             } else {
                 Toast.makeText(this, R.string.error_no_video_uri, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /**
+     * Lê os bytes iniciais (assinatura binária) do arquivo em background para detectar o tipo real
+     * de vídeo antes de iniciar a reprodução, mesmo sem extensão .mp4.
+     */
+    private fun inspectAndPlayUri(uri: Uri, hintMimeType: String?, showDetectionToast: Boolean) {
+        serverScope.launch {
+            val detected = VideoSignatureDetector.detect(contentResolver, uri)
+            val resolvedMime = detected?.mimeType ?: hintMimeType?.takeIf {
+                it.startsWith("video/", ignoreCase = true)
+            }
+            withContext(Dispatchers.Main) {
+                if (showDetectionToast) {
+                    if (detected != null) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            getString(R.string.toast_binary_detected, "${detected.formatLabel} (${detected.signatureDetail})"),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else if (resolvedMime == null) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            R.string.toast_binary_unrecognized,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                if (::fileManagerController.isInitialized && fileManagerController.isVisible()) {
+                    fileManagerController.close()
+                }
+                currentVideoUri = uri
+                currentVideoMimeType = resolvedMime
+                playWithSelectedEngine(uri, startPositionMs = 0L, playWhenReady = true, mimeType = resolvedMime)
             }
         }
     }
@@ -438,18 +742,28 @@ class MainActivity : ComponentActivity() {
             if (!changed && engine != PlaybackEngine.CHROME_CUSTOM_TABS) return
             val resumePos = exoPlayer?.currentPosition ?: 0L
             val wasPlaying = exoPlayer?.playWhenReady ?: true
-            playWithSelectedEngine(activeUri, startPositionMs = resumePos, playWhenReady = wasPlaying)
+            playWithSelectedEngine(
+                activeUri,
+                startPositionMs = resumePos,
+                playWhenReady = wasPlaying,
+                mimeType = currentVideoMimeType
+            )
         }
     }
 
-    private fun playWithSelectedEngine(uri: Uri, startPositionMs: Long, playWhenReady: Boolean) {
+    private fun playWithSelectedEngine(
+        uri: Uri,
+        startPositionMs: Long,
+        playWhenReady: Boolean,
+        mimeType: String? = currentVideoMimeType
+    ) {
         when (selectedEngine) {
             PlaybackEngine.EXOPLAYER_HARDWARE -> {
-                startExoPlayer(uri, useFfmpegPreferred = false, startPositionMs, playWhenReady)
+                startExoPlayer(uri, useFfmpegPreferred = false, startPositionMs, playWhenReady, mimeType)
                 Toast.makeText(this, R.string.toast_engine_hw, Toast.LENGTH_SHORT).show()
             }
             PlaybackEngine.EXOPLAYER_FFMPEG -> {
-                startExoPlayer(uri, useFfmpegPreferred = true, startPositionMs, playWhenReady)
+                startExoPlayer(uri, useFfmpegPreferred = true, startPositionMs, playWhenReady, mimeType)
                 Toast.makeText(this, R.string.toast_engine_ffmpeg, Toast.LENGTH_SHORT).show()
             }
             PlaybackEngine.CHROME_CUSTOM_TABS -> {
@@ -467,7 +781,8 @@ class MainActivity : ComponentActivity() {
         uri: Uri,
         useFfmpegPreferred: Boolean,
         startPositionMs: Long,
-        playWhenReady: Boolean
+        playWhenReady: Boolean,
+        mimeType: String? = null
     ) {
         releasePlayer()
 
@@ -484,9 +799,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        val mediaItem = MediaItem.Builder().setUri(uri).apply {
+            if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
+        }.build()
+
         val player = ExoPlayer.Builder(this, renderersFactory).build().apply {
             repeatMode = if (isLoopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-            setMediaItem(MediaItem.fromUri(uri))
+            setMediaItem(mediaItem)
             if (startPositionMs > 0L) {
                 seekTo(startPositionMs)
             }
@@ -630,6 +949,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun resolveVideoMimeType(uri: Uri): String {
+        currentVideoMimeType?.takeIf { it.isNotBlank() }?.let { return it }
+        VideoSignatureDetector.detect(contentResolver, uri)?.mimeType?.let { return it }
         val type = runCatching { contentResolver.getType(uri) }.getOrNull()
         if (!type.isNullOrBlank() && type != "application/octet-stream") {
             return type
@@ -751,7 +1072,7 @@ class MainActivity : ComponentActivity() {
     @OptIn(UnstableApi::class)
     private fun setFullscreen(enabled: Boolean) {
         isFullscreen = enabled
-        backPressedCallback.isEnabled = enabled
+        updateBackPressedEnabled()
         playerView.setFullscreenButtonState(enabled)
 
         WindowCompat.setDecorFitsSystemWindows(window, !enabled)
@@ -1182,6 +1503,7 @@ internal class LocalHttpVideoServer(
     }
 
     private fun resolveMimeType(uri: Uri): String {
+        VideoSignatureDetector.detect(contentResolver, uri)?.mimeType?.let { return it }
         val type = runCatching { contentResolver.getType(uri) }.getOrNull()
         if (!type.isNullOrBlank() && type != "application/octet-stream") {
             return type

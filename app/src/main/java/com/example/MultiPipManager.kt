@@ -84,7 +84,8 @@ internal class MultiPipManager(
         startPositionMs: Long = 0L,
         loopEnabled: Boolean = true,
         playWhenReady: Boolean = true,
-        startMuted: Boolean = windows.isNotEmpty()
+        startMuted: Boolean = windows.isNotEmpty(),
+        mimeType: String? = null
     ) {
         val windowNumber = nextWindowId++
         val inflater = LayoutInflater.from(context)
@@ -110,10 +111,14 @@ internal class MultiPipManager(
             }
         }
 
+        val mediaItem = MediaItem.Builder().setUri(uri).apply {
+            if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
+        }.build()
+
         val player = ExoPlayer.Builder(context, renderersFactory).build().apply {
             repeatMode = if (loopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             volume = if (startMuted) 0f else 1f
-            setMediaItem(MediaItem.fromUri(uri))
+            setMediaItem(mediaItem)
             if (startPositionMs > 0L) seekTo(startPositionMs)
             addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {

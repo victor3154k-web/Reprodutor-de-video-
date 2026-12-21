@@ -367,6 +367,43 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
+                <!-- Botão do gerenciador de arquivos embutido (SAF + binários) -->
+                <LinearLayout
+                    android:id="@+id/btnOpenFileManager"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_floating_pill"
+                    android:clickable="true"
+                    android:contentDescription="@string/cd_open_file_manager"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minHeight="48dp"
+                    android:orientation="horizontal"
+                    android:paddingStart="20dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="20dp"
+                    android:paddingBottom="10dp">
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_folder"
+                        android:tint="@color/accent_cyan" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="@string/open_file_manager"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
                 <!-- Atalho para fechar todos os PiPs quando abertos sobre a tela inicial -->
                 <LinearLayout
                     android:id="@+id/btnEmptyCloseAllPip"
@@ -400,6 +437,14 @@
                         android:textSize="13sp"
                         android:textStyle="bold" />
                 </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvAppVersion"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
 
             </LinearLayout>
         </LinearLayout>
@@ -679,6 +724,40 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
+                <!-- Gerenciador de arquivos embutido -->
+                <LinearLayout
+                    android:id="@+id/btnPlayerFileManager"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_floating_pill"
+                    android:clickable="true"
+                    android:contentDescription="@string/cd_open_file_manager"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minWidth="48dp"
+                    android:minHeight="48dp"
+                    android:orientation="horizontal"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp">
+
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_folder"
+                        android:tint="@color/accent_cyan" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:text="@string/open_file_manager"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
                 <!-- Trocar vídeo -->
                 <LinearLayout
                     android:id="@+id/btnChangeVideo"
@@ -728,6 +807,9 @@
             app:use_controller="true" />
 
     </LinearLayout>
+
+    <!-- Gerenciador de arquivos embutido com detecção por binários (SAF) -->
+    <include layout="@layout/layout_file_manager" />
 
     <!-- Camada flutuante para múltiplas janelas PiP simultâneas e redimensionáveis -->
     <FrameLayout

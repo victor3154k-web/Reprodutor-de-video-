@@ -9,7 +9,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Visibilidade de pacotes no Android 11+ para abrir vídeos direto no Chrome IntentDispatcher -->
+    <!-- Visibilidade de pacotes no Android 11+ para Chrome IntentDispatcher e gerenciadores externos -->
     <queries>
         <package android:name="com.android.chrome" />
         <intent>
@@ -17,6 +17,17 @@
             <data
                 android:mimeType="video/*"
                 android:scheme="content" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT_TREE" />
         </intent>
     </queries>
 
@@ -52,12 +63,17 @@
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:mimeType="video/*" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/x-matroska" />
+                <data android:mimeType="application/vnd.rn-realmedia" />
+                <data android:mimeType="application/mxf" />
             </intent-filter>
 
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="video/*" />
+                <data android:mimeType="application/octet-stream" />
             </intent-filter>
 
         </activity>
