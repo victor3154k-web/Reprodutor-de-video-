@@ -102,6 +102,9 @@ internal object VideoSignatureDetector {
         // 1. ISO Base Media File Format (MP4, MOV, 3GP, M4V, F4V)
         detectIsoBmff(bytes, size)?.let { return it }
 
+        // 1b. Variantes MOV/MP4 que iniciam com atom wide/free/skip/moov antes do mdat ou ftyp
+        detectLeadingIsoWrapperAtom(bytes, size)?.let { return it }
+
         // 2. EBML (Matroska MKV / WebM)
         detectEbml(bytes, size)?.let { return it }
 
@@ -252,6 +255,32 @@ internal object VideoSignatureDetector {
                 DetectedVideo("F4V", "video/x-f4v", "ftyp/$majorBrand")
             else -> DetectedVideo("MP4", "video/mp4", "ftyp/$majorBrand")
         }
+    }
+
+    private fun detectLeadingIsoWrapperAtom(bytes: ByteArray, size: Int): DetectedVideo? {
+        if (size < 16) return null
+        val firstBoxSize = readBigEndianInt(bytes, 0)
+        val firstType = readAscii(bytes, 4, 4)
+        if (firstType !in setOf("wide", "free", "skip", "moov")) return null
+        if (firstBoxSize < 8 || firstBoxSize > 65_536) return null
+
+        // Verifica o próximo atom se couber no cabeçalho lido (sem ler o arquivo inteiro)
+        val nextOffset = firstBoxSize
+        if (nextOffset + 8 <= size) {
+            val nextType = readAscii(bytes, nextOffset + 4, 4)
+            return when (nextType) {
+                "ftyp" -> detectIsoBmff(bytes.copyOfRange(nextOffset, size), size - nextOffset)
+                    ?: DetectedVideo("MOV", "video/quicktime", "atom:$firstType/ftyp")
+                "mdat", "moov", "pnot" -> DetectedVideo("MOV", "video/quicktime", "atom:$firstType/$nextType")
+                else -> null
+            }
+        }
+        return if (firstType == "moov" && size >= 24) {
+            val ascii = buildAsciiWindow(bytes, minOf(size, 128)).lowercase(Locale.ROOT)
+            if (ascii.contains("mvhd") || ascii.contains("trak")) {
+                DetectedVideo("MOV", "video/quicktime", "atom:moov")
+            } else null
+        } else null
     }
 
     private fun detectEbml(bytes: ByteArray, size: Int): DetectedVideo? {

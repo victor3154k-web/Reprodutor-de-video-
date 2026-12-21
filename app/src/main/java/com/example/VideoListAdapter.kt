@@ -27,7 +27,8 @@ internal class VideoListAdapter(
     private val scope: CoroutineScope,
     private val onClick: (VideoLibraryRepository.VideoItem) -> Unit,
     private val onLongClick: (VideoLibraryRepository.VideoItem) -> Unit,
-    private val onToggleFavorite: (VideoLibraryRepository.VideoItem) -> Unit
+    private val onToggleFavorite: (VideoLibraryRepository.VideoItem) -> Unit,
+    private val onMoreClick: (VideoLibraryRepository.VideoItem) -> Unit
 ) : BaseAdapter() {
 
     private var items: List<VideoLibraryRepository.VideoItem> = emptyList()
@@ -69,7 +70,8 @@ internal class VideoListAdapter(
                 tvTitle = view.findViewById(R.id.tvVideoTitle),
                 tvMeta = view.findViewById(R.id.tvVideoMeta),
                 tvResume = view.findViewById(R.id.tvVideoResume),
-                btnFavorite = view.findViewById(R.id.btnVideoFavorite)
+                btnFavorite = view.findViewById(R.id.btnVideoFavorite),
+                btnMore = view.findViewById(R.id.btnVideoMore)
             )
             view.tag = holder
             view.setTag(R.id.tvVideoTitle, isGrid)
@@ -98,7 +100,9 @@ internal class VideoListAdapter(
         holder.tvTitle.text = item.displayName
         val sizeText = VideoLibraryRepository.formatBytes(item.sizeBytes)
         holder.tvMeta.text = if (item.isDisguisedBinary) {
-            "$sizeText · BIN · ${item.folderName}"
+            val fmt = item.detectedFormatLabel?.takeIf { it.isNotBlank() } ?: "BIN"
+            val badge = if (fmt == "BIN") "BIN" else context.getString(R.string.video_format_bin_badge, fmt)
+            "$sizeText · $badge · ${item.folderName}"
         } else {
             "$sizeText · ${item.folderName}"
         }
@@ -132,6 +136,7 @@ internal class VideoListAdapter(
             )
         )
         holder.btnFavorite.setOnClickListener { onToggleFavorite(item) }
+        holder.btnMore.setOnClickListener { onMoreClick(item) }
 
         // Miniatura assíncrona com tag para evitar flicker em reciclagem
         holder.ivThumb.tag = uriKey
@@ -168,6 +173,7 @@ internal class VideoListAdapter(
         val tvTitle: TextView,
         val tvMeta: TextView,
         val tvResume: TextView,
-        val btnFavorite: ImageButton
+        val btnFavorite: ImageButton,
+        val btnMore: ImageButton
     )
 }

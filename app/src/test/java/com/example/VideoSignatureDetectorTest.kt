@@ -102,8 +102,56 @@ class VideoSignatureDetectorTest {
     @Test
     fun flagsDisguisedExtensions() {
         assertTrue(VideoSignatureDetector.isDisguisedExtension("clip_secret.bin"))
+        assertTrue(VideoSignatureDetector.isDisguisedExtension("clipe.shhshs"))
+        assertTrue(VideoSignatureDetector.isDisguisedExtension("arquivo.nshsh"))
         assertTrue(VideoSignatureDetector.isDisguisedExtension("arquivo_sem_extensao"))
         assertFalse(VideoSignatureDetector.isDisguisedExtension("movie.mp4"))
         assertFalse(VideoSignatureDetector.isDisguisedExtension("series.MKV"))
+    }
+
+    @Test
+    fun detectsRenamedAndExtensionlessVideoFilesViaMagicBytes() {
+        val mp4Header = byteArrayOf(
+            0x00, 0x00, 0x00, 0x18,
+            'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+            'm'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte(), '2'.code.toByte(),
+            0x00, 0x00, 0x00, 0x00,
+            'i'.code.toByte(), 's'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+            'm'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte(), '2'.code.toByte()
+        )
+        val disguisedNames = listOf("clipe.shhshs", "arquivo.nshsh", "video_sem_ext")
+        for (name in disguisedNames) {
+            assertTrue(VideoSignatureDetector.isDisguisedExtension(name))
+            val detected = VideoSignatureDetector.detect(ByteArrayInputStream(mp4Header))
+            assertNotNull(detected)
+            assertEquals("MP4", detected?.formatLabel)
+            assertEquals("video/mp4", detected?.mimeType)
+        }
+    }
+
+    @Test
+    fun detectsQuickTimeLeadingWrapperAtoms() {
+        val wideThenMdat = byteArrayOf(
+            0x00, 0x00, 0x00, 0x08,
+            'w'.code.toByte(), 'i'.code.toByte(), 'd'.code.toByte(), 'e'.code.toByte(),
+            0x00, 0x00, 0x01, 0x00,
+            'm'.code.toByte(), 'd'.code.toByte(), 'a'.code.toByte(), 't'.code.toByte()
+        )
+        val detectedWide = VideoSignatureDetector.detect(wideThenMdat)
+        assertNotNull(detectedWide)
+        assertEquals("MOV", detectedWide?.formatLabel)
+        assertEquals("video/quicktime", detectedWide?.mimeType)
+
+        val moovAtomHeader = byteArrayOf(
+            0x00, 0x00, 0x02, 0x00,
+            'm'.code.toByte(), 'o'.code.toByte(), 'o'.code.toByte(), 'v'.code.toByte(),
+            0x00, 0x00, 0x00, 0x6C,
+            'm'.code.toByte(), 'v'.code.toByte(), 'h'.code.toByte(), 'd'.code.toByte(),
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+        )
+        val detectedMoov = VideoSignatureDetector.detect(moovAtomHeader)
+        assertNotNull(detectedMoov)
+        assertEquals("MOV", detectedMoov?.formatLabel)
+        assertEquals("video/quicktime", detectedMoov?.mimeType)
     }
 }

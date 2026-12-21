@@ -77,9 +77,10 @@ class ExternalSubtitleHelperTest {
             ExternalSubtitleHelper.SubtitleCompatibility.PARTIAL,
             ExternalSubtitleHelper.checkEngineCompatibility(MimeTypes.TEXT_SSA, PlaybackPrefsStore.EnginePreference.FFMPEG)
         )
+        assertFalse(PlaybackPrefsStore.EnginePreference.entries.any { it.name == "CHROME" })
         assertEquals(
-            ExternalSubtitleHelper.SubtitleCompatibility.UNSUPPORTED_ENGINE,
-            ExternalSubtitleHelper.checkEngineCompatibility(MimeTypes.APPLICATION_SUBRIP, PlaybackPrefsStore.EnginePreference.CHROME)
+            ExternalSubtitleHelper.SubtitleCompatibility.SUPPORTED,
+            ExternalSubtitleHelper.checkEngineCompatibility(MimeTypes.APPLICATION_SUBRIP, PlaybackPrefsStore.EnginePreference.SOFTWARE)
         )
         assertEquals(
             ExternalSubtitleHelper.SubtitleCompatibility.UNSUPPORTED_FORMAT,

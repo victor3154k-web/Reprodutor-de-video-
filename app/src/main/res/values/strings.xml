@@ -35,8 +35,17 @@
     <string name="action_clear_history">Limpar</string>
     <string name="resume_badge_format">Continuar de %1$s</string>
     <string name="favorites_empty_title">Nenhum favorito ainda</string>
-    <string name="favorites_empty_desc">Toque na estrela de qualquer vídeo para encontrá-lo aqui rapidamente. Seu histórico recente também aparecerá nesta aba.</string>
+    <string name="favorites_empty_desc">Toque na estrela de qualquer vídeo para encontrá-lo aqui rapidamente.</string>
     <string name="favorites_empty_cta">Explorar vídeos</string>
+
+    <!-- Tela dedicada de Histórico -->
+    <string name="history_title">Histórico</string>
+    <string name="cd_open_history">Abrir histórico de reprodução</string>
+    <string name="cd_history_back">Voltar do histórico</string>
+    <string name="history_empty_title">Nenhum vídeo assistido ainda</string>
+    <string name="history_empty_desc">Os vídeos reproduzidos recentemente e o progresso para continuar assistindo aparecerão aqui.</string>
+    <string name="history_cleared_toast">Histórico limpo.</string>
+    <string name="history_shortcut_desc">Continuar assistindo e vídeos reproduzidos recentemente.</string>
 
     <!-- Biblioteca vazia / permissões -->
     <string name="empty_title">Nenhum vídeo encontrado</string>
@@ -68,9 +77,17 @@
     <string name="engine_ffmpeg_desc">Maior compatibilidade para AV1, VP9, MKV e codecs avançados.</string>
     <string name="engine_ffmpeg_short">FFmpeg</string>
 
-    <string name="engine_chrome_title">Chrome</string>
-    <string name="engine_chrome_desc">Abre via IntentDispatcher/Content com fallback HTTP Range 206 local.</string>
-    <string name="engine_chrome_short">Chrome</string>
+    <string name="action_open_in_chrome">Abrir no Chrome</string>
+    <string name="action_open_in_chrome_desc">Abertura externa via Content / IntentDispatcher no Chrome (fallback HTTP Range 206). Fila, legendas externas e controles em segundo plano podem não estar disponíveis.</string>
+    <string name="chrome_unavailable_error">Chrome ou navegador compatível indisponível neste dispositivo. Mantendo reprodução no player atual.</string>
+    <string name="chrome_open_failed_error">Não foi possível abrir o vídeo no Chrome. Mantendo reprodução no player atual.</string>
+    <string name="cd_video_more">Mais opções do vídeo</string>
+    <string name="video_options_play">Reproduzir</string>
+    <string name="video_options_pip">Abrir em PiP</string>
+    <string name="video_options_favorite">Favoritar</string>
+    <string name="video_options_unfavorite">Remover dos favoritos</string>
+    <string name="video_options_restart">Recomeçar do início</string>
+    <string name="video_format_bin_badge">%1$s · BIN</string>
 
     <string name="engine_software_title">Compatibilidade (Software)</string>
     <string name="engine_software_desc">Força decodificadores por software com parâmetros relaxados para vídeos pesados.</string>
@@ -95,7 +112,7 @@
     <string name="settings_resume_label">Continuar de onde parei</string>
     <string name="settings_resume_desc">Salva automaticamente a última posição assistida.</string>
     <string name="settings_advanced_engines_label">Mostrar motores avançados</string>
-    <string name="settings_advanced_engines_desc">Exibe Hardware, FFmpeg, Chrome e Compatibilidade no painel do player.</string>
+    <string name="settings_advanced_engines_desc">Exibe Hardware, FFmpeg e Compatibilidade no painel do player.</string>
     <string name="settings_loop_default_label">Repetição padrão</string>
     <string name="settings_loop_default_desc">Ativa o loop automaticamente ao abrir um vídeo.</string>
     <string name="settings_overlay_label">Sobrepor a outros apps</string>
@@ -200,7 +217,7 @@
     <string name="cd_toggle_loop">Alternar repetição automática no ExoPlayer</string>
     <string name="cd_engine_hw">Selecionar motor ExoPlayer com hardware nativo</string>
     <string name="cd_engine_ffmpeg">Selecionar motor ExoPlayer com FFmpeg</string>
-    <string name="cd_engine_chrome">Selecionar motor Chrome direto via Content URI</string>
+    <string name="cd_open_chrome_external">Abrir vídeo externamente no Chrome</string>
     <string name="cd_pip_mute">Ativar ou desativar som desta janela</string>
     <string name="cd_pip_play_pause">Reproduzir ou pausar esta janela</string>
     <string name="cd_pip_loop">Alternar repetição desta janela</string>
@@ -214,7 +231,7 @@
     <string name="toast_engine_hw">Hardware nativo ativado</string>
     <string name="toast_engine_ffmpeg">FFmpeg ativado</string>
     <string name="toast_engine_sw">Modo compatibilidade (software) ativado</string>
-    <string name="toast_chrome_content">Abrindo direto no Chrome…</string>
+    <string name="toast_chrome_content">Abrindo via Content / IntentDispatcher no Chrome…</string>
     <string name="toast_chrome_launched">Abrindo no Chrome Custom Tabs…</string>
     <string name="toast_chrome_fallback">Custom Tabs indisponível; abrindo no navegador padrão.</string>
     <string name="toast_pip_added">Vídeo aberto em janela PiP flutuante</string>
@@ -307,7 +324,7 @@
     <string name="queue_folder_prompt_desc">Esta pasta tem %1$d vídeos. Como deseja reproduzir?</string>
     <string name="queue_folder_only_this">Somente este vídeo</string>
     <string name="queue_folder_as_queue">Continuar com os vídeos da pasta (%1$d)</string>
-    <string name="queue_chrome_unsupported">O motor Chrome não suporta fila automática; reproduzindo apenas o vídeo atual.</string>
+    <string name="queue_chrome_notice">Abertura externa no Chrome não suporta fila automática.</string>
     <string name="queue_selection_action">Fila</string>
     <string name="cd_player_queue">Abrir fila de reprodução</string>
     <string name="cd_selection_queue">Reproduzir selecionados em fila</string>
@@ -322,7 +339,7 @@
     <string name="subtitles_external_badge">Externa</string>
     <string name="subtitles_added_toast">Legenda adicionada: %1$s</string>
     <string name="subtitles_invalid_format">Formato de legenda não suportado. Use .srt, .vtt, .ass ou .ssa.</string>
-    <string name="subtitles_chrome_unsupported">O motor Chrome não suporta legendas externas; mantenha o vídeo no motor automático para usá-las.</string>
+    <string name="subtitles_chrome_unsupported">Abertura externa no Chrome não suporta legendas externas do app.</string>
     <string name="subtitles_ssa_notice">Formato ASS/SSA carregado; estilos avançados podem ser simplificados por este motor.</string>
     <string name="subtitles_read_error">Não foi possível ler a legenda selecionada.</string>
 
@@ -361,7 +378,7 @@
     <string name="media_notif_channel_desc">Exibe play/pause, anterior e próximo na notificação e na tela bloqueada.</string>
     <string name="media_state_playing">Reproduzindo</string>
     <string name="media_state_paused">Pausado</string>
-    <string name="media_session_chrome_unsupported">O motor Chrome não permite controles pela notificação ou tela bloqueada.</string>
+    <string name="media_session_chrome_unsupported">Abertura externa no Chrome não oferece controles pela notificação ou tela bloqueada do app.</string>
 
     <!-- Legendas externas avançadas -->
     <string name="subtitles_disable_external">Desativar legenda externa</string>

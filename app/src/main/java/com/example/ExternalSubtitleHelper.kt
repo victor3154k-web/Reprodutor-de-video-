@@ -132,11 +132,8 @@ internal object ExternalSubtitleHelper {
      */
     fun checkEngineCompatibility(
         mimeType: String?,
-        engine: PlaybackPrefsStore.EnginePreference
+        @Suppress("UNUSED_PARAMETER") engine: PlaybackPrefsStore.EnginePreference
     ): SubtitleCompatibility {
-        if (engine == PlaybackPrefsStore.EnginePreference.CHROME) {
-            return SubtitleCompatibility.UNSUPPORTED_ENGINE
-        }
         return when (mimeType) {
             MimeTypes.APPLICATION_SUBRIP, MimeTypes.TEXT_VTT -> SubtitleCompatibility.SUPPORTED
             MimeTypes.TEXT_SSA -> SubtitleCompatibility.PARTIAL

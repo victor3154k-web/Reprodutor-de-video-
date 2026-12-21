@@ -1,9 +1,17 @@
 package com.example
 
 import android.content.Context
+import android.net.Uri
+import android.view.ContextThemeWrapper
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -104,5 +112,105 @@ class ContinueWatchingAndDiagnosticsTest {
     fun mainPlaybackNotificationIdDoesNotCollideWithMultiPipService() {
         assertTrue(MainPlaybackService.NOTIFICATION_ID != 4102)
         assertEquals("clip.mp4", PlaybackDiagnostics.sanitizeFileName("/storage/emulated/0/Secret/clip.mp4"))
+    }
+
+    @Test
+    fun legacyChromeEnginePreferenceFallsBackToAuto() {
+        assertFalse(PlaybackPrefsStore.EnginePreference.entries.any { it.name == "CHROME" })
+        context.getSharedPreferences("mediadoc_app_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("engine_preference", "CHROME")
+            .commit()
+
+        val store = PlaybackPrefsStore(context)
+        assertEquals(PlaybackPrefsStore.EnginePreference.AUTO, store.enginePreference)
+    }
+
+    @Test
+    fun deduplicatesVideosByUriAndNormalizedPathKeepingRicherMetadata() {
+        assertEquals("/storage/emulated/0/Download/clipe.shhshs", VideoLibraryRepository.normalizePath("/storage/emulated/0//Download/clipe.shhshs/"))
+        assertNull(VideoLibraryRepository.normalizePath("   "))
+
+        val binaryItem = VideoLibraryRepository.VideoItem(
+            uri = Uri.parse("file:///storage/emulated/0/Download/clipe.shhshs"),
+            displayName = "clipe.shhshs",
+            mimeType = "video/mp4",
+            durationMs = 0L,
+            sizeBytes = 2048L,
+            dateAddedSec = 100L,
+            width = 0,
+            height = 0,
+            folderPath = "/storage/emulated/0/Download",
+            folderName = "Download",
+            isDisguisedBinary = true,
+            detectedFormatLabel = "MP4"
+        )
+        val duplicateWithMeta = binaryItem.copy(
+            uri = Uri.parse("content://media/external/video/media/42"),
+            durationMs = 45_000L,
+            width = 1920,
+            height = 1080
+        )
+        val exactUriDup = duplicateWithMeta.copy(durationMs = 0L, width = 0, height = 0)
+        val distinctItem = binaryItem.copy(
+            uri = Uri.parse("file:///storage/emulated/0/Movies/outro.mkv"),
+            displayName = "outro.mkv",
+            folderPath = "/storage/emulated/0/Movies",
+            folderName = "Movies"
+        )
+
+        val result = VideoLibraryRepository.deduplicateVideos(
+            listOf(binaryItem, duplicateWithMeta, exactUriDup, distinctItem)
+        )
+        assertEquals(2, result.size)
+        val first = result.first { it.displayName == "clipe.shhshs" }
+        assertEquals(45_000L, first.durationMs)
+        assertEquals(1920, first.width)
+        assertEquals(1080, first.height)
+    }
+
+    @Test
+    fun cachesThumbnailFailureWithoutThrowingWhenFileIsMissing() = runBlocking {
+        val repo = VideoLibraryRepository(context)
+        val missingUri = Uri.parse("file:///nonexistent_dir_mediadoc/missing_clip.shhshs")
+
+        assertFalse(repo.hasCachedThumbnailFailure(missingUri))
+        val thumb = repo.loadThumbnail(missingUri)
+        assertNull(thumb)
+        assertTrue(repo.hasCachedThumbnailFailure(missingUri))
+    }
+
+    @Test
+    fun separatesHistoryScreenFromFavoritesTabAndKeepsThreeBottomNavTabs() {
+        val themed = ContextThemeWrapper(context, R.style.Theme_MyApplication)
+        val root = LayoutInflater.from(themed).inflate(R.layout.activity_main, null)
+
+        val favoritesContainer = root.findViewById<ViewGroup>(R.id.tabFavoritesContainer)
+        val historyContainer = root.findViewById<ViewGroup>(R.id.historyScreenContainer)
+
+        assertNotNull(favoritesContainer)
+        assertNotNull(historyContainer)
+        assertNotNull(root.findViewById<View>(R.id.btnHistory))
+
+        // Favoritos contém apenas favoritos (sem histórico nem continuar assistindo)
+        assertNotNull(favoritesContainer.findViewById<View>(R.id.sectionFavoritesList))
+        assertNull(favoritesContainer.findViewById<View>(R.id.sectionContinueWatching))
+        assertNull(favoritesContainer.findViewById<View>(R.id.sectionRecentHistory))
+
+        // Histórico é painel dedicado com continuar assistindo, recentes, estado vazio e limpar
+        assertNotNull(historyContainer.findViewById<View>(R.id.sectionContinueWatching))
+        assertNotNull(historyContainer.findViewById<View>(R.id.sectionRecentHistory))
+        assertNotNull(historyContainer.findViewById<View>(R.id.historyEmptyState))
+        assertNotNull(historyContainer.findViewById<View>(R.id.btnClearHistory))
+
+        // Navegação inferior mantém apenas 3 abas principais
+        val navVideos = root.findViewById<View>(R.id.navTabVideos)
+        val navFolders = root.findViewById<View>(R.id.navTabFolders)
+        val navFavorites = root.findViewById<View>(R.id.navTabFavorites)
+        assertNotNull(navVideos)
+        assertNotNull(navFolders)
+        assertNotNull(navFavorites)
+        val bottomNavRow = navVideos.parent as ViewGroup
+        assertEquals(3, bottomNavRow.childCount)
     }
 }

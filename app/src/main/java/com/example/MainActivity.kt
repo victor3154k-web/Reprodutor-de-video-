@@ -71,7 +71,8 @@ import java.util.Locale
 
 /**
  * Activity principal redesenhada em estética Samsung One UI 6/7 (Views/XML, sem Jetpack Compose).
- * Preserva todos os motores (Automático, Hardware, FFmpeg, Chrome/Range 206 e Software),
+ * Preserva todos os motores (Automático, Hardware, FFmpeg e Software),
+ * abertura externa no Chrome via Content / IntentDispatcher (fallback HTTP Range 206),
  * Multi-PiP em segundo plano, gerenciador embutido e detecção binária de vídeos.
  */
 class MainActivity : ComponentActivity() {
@@ -104,6 +105,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var videosHeader: LinearLayout
     private lateinit var tvVideosSubtitle: TextView
     private lateinit var btnSearchToggle: ImageButton
+    private lateinit var btnHistory: ImageButton
     private lateinit var btnViewModeToggle: ImageButton
     private lateinit var btnSortMenu: ImageButton
     private lateinit var btnRefreshLibrary: ImageButton
@@ -131,17 +133,23 @@ class MainActivity : ComponentActivity() {
     private lateinit var tvVideosEmptyPrimary: TextView
     private lateinit var btnVideosEmptySecondary: LinearLayout
 
-    // Aba Favoritos & Histórico
+    // Aba Favoritos (separada de Histórico)
     private lateinit var btnFavSettings: ImageButton
-    private lateinit var sectionContinueWatching: LinearLayout
-    private lateinit var continueWatchingContainer: LinearLayout
     private lateinit var sectionFavoritesList: LinearLayout
     private lateinit var favoritesListContainer: LinearLayout
-    private lateinit var sectionRecentHistory: LinearLayout
-    private lateinit var btnClearHistory: TextView
-    private lateinit var recentHistoryContainer: LinearLayout
     private lateinit var favoritesEmptyState: LinearLayout
     private lateinit var btnExploreVideos: LinearLayout
+
+    // Tela independente de Histórico
+    private lateinit var historyScreenContainer: ScrollView
+    private lateinit var btnHistoryBack: ImageButton
+    private lateinit var btnClearHistory: TextView
+    private lateinit var sectionContinueWatching: LinearLayout
+    private lateinit var continueWatchingContainer: LinearLayout
+    private lateinit var sectionRecentHistory: LinearLayout
+    private lateinit var recentHistoryContainer: LinearLayout
+    private lateinit var historyEmptyState: LinearLayout
+    private lateinit var btnHistoryExploreVideos: LinearLayout
 
     // Player escuro One UI
     private lateinit var playerContainer: FrameLayout
@@ -197,6 +205,7 @@ class MainActivity : ComponentActivity() {
     private var visibleLibraryVideos: List<VideoLibraryRepository.VideoItem> = emptyList()
     private var selectedUris: MutableSet<String> = mutableSetOf()
     private var searchQuery: String = ""
+    private var isHistoryOpen: Boolean = false
     private var isPlayerOpen: Boolean = false
     private var currentVideoUri: Uri? = null
     private var currentVideoName: String = ""
@@ -298,6 +307,7 @@ class MainActivity : ComponentActivity() {
         override fun handleOnBackPressed() {
             when {
                 isPlayerOpen -> closePlayer()
+                isHistoryOpen -> closeHistoryScreen()
                 selectedUris.isNotEmpty() -> clearSelection()
                 searchBarContainer.visibility == View.VISIBLE -> closeSearch()
                 currentTab == MainTab.FOLDERS && fileManagerController.navigateBack() -> Unit
@@ -357,7 +367,8 @@ class MainActivity : ComponentActivity() {
             fileManagerController.onPermissionUpdated()
         }
         refreshLibrary()
-        if (currentTab == MainTab.FAVORITES) renderFavoritesTab()
+        if (isHistoryOpen) renderHistoryScreen()
+        else if (currentTab == MainTab.FAVORITES) renderFavoritesTab()
         updatePipCountUi(totalPipCount())
     }
 
@@ -365,8 +376,7 @@ class MainActivity : ComponentActivity() {
         saveCurrentPlaybackPosition()
         val keepPlayingInBackground = !isFinishing &&
             exoPlayer?.isPlaying == true &&
-            mediaSession != null &&
-            prefs.enginePreference != PlaybackPrefsStore.EnginePreference.CHROME
+            mediaSession != null
         if (keepPlayingInBackground) {
             MainPlaybackService.updateTitle(this, currentVideoName)
         } else {
@@ -418,6 +428,7 @@ class MainActivity : ComponentActivity() {
         videosHeader = findViewById(R.id.videosHeader)
         tvVideosSubtitle = findViewById(R.id.tvVideosSubtitle)
         btnSearchToggle = findViewById(R.id.btnSearchToggle)
+        btnHistory = findViewById(R.id.btnHistory)
         btnViewModeToggle = findViewById(R.id.btnViewModeToggle)
         btnSortMenu = findViewById(R.id.btnSortMenu)
         btnRefreshLibrary = findViewById(R.id.btnRefreshLibrary)
@@ -446,15 +457,20 @@ class MainActivity : ComponentActivity() {
         btnVideosEmptySecondary = findViewById(R.id.btnVideosEmptySecondary)
 
         btnFavSettings = findViewById(R.id.btnFavSettings)
-        sectionContinueWatching = findViewById(R.id.sectionContinueWatching)
-        continueWatchingContainer = findViewById(R.id.continueWatchingContainer)
         sectionFavoritesList = findViewById(R.id.sectionFavoritesList)
         favoritesListContainer = findViewById(R.id.favoritesListContainer)
-        sectionRecentHistory = findViewById(R.id.sectionRecentHistory)
-        btnClearHistory = findViewById(R.id.btnClearHistory)
-        recentHistoryContainer = findViewById(R.id.recentHistoryContainer)
         favoritesEmptyState = findViewById(R.id.favoritesEmptyState)
         btnExploreVideos = findViewById(R.id.btnExploreVideos)
+
+        historyScreenContainer = findViewById(R.id.historyScreenContainer)
+        btnHistoryBack = findViewById(R.id.btnHistoryBack)
+        btnClearHistory = findViewById(R.id.btnClearHistory)
+        sectionContinueWatching = findViewById(R.id.sectionContinueWatching)
+        continueWatchingContainer = findViewById(R.id.continueWatchingContainer)
+        sectionRecentHistory = findViewById(R.id.sectionRecentHistory)
+        recentHistoryContainer = findViewById(R.id.recentHistoryContainer)
+        historyEmptyState = findViewById(R.id.historyEmptyState)
+        btnHistoryExploreVideos = findViewById(R.id.btnHistoryExploreVideos)
 
         playerContainer = findViewById(R.id.playerContainer)
         playerView = findViewById(R.id.playerView)
@@ -515,6 +531,9 @@ class MainActivity : ComponentActivity() {
                 prefs.toggleFavorite(item.uri.toString())
                 videoAdapter.notifyDataSetChanged()
                 if (currentTab == MainTab.FAVORITES) renderFavoritesTab()
+            },
+            onMoreClick = { item ->
+                openVideoOptions(item.uri, item.displayName, item.mimeType)
             }
         )
         videosGridView.adapter = videoAdapter
@@ -630,13 +649,20 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        btnHistory.setOnClickListener { openHistoryScreen() }
+        btnHistoryBack.setOnClickListener { closeHistoryScreen() }
         btnRefreshLibrary.setOnClickListener { refreshLibrary(force = true) }
         btnSettings.setOnClickListener { openSettingsSheet() }
         btnFavSettings.setOnClickListener { openSettingsSheet() }
         btnExploreVideos.setOnClickListener { selectTab(MainTab.VIDEOS) }
+        btnHistoryExploreVideos.setOnClickListener {
+            closeHistoryScreen()
+            selectTab(MainTab.VIDEOS)
+        }
         btnClearHistory.setOnClickListener {
             prefs.clearHistory()
-            renderFavoritesTab()
+            Toast.makeText(this, R.string.history_cleared_toast, Toast.LENGTH_SHORT).show()
+            renderHistoryScreen()
         }
 
         btnCancelSelection.setOnClickListener { clearSelection() }
@@ -713,6 +739,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun selectTab(tab: MainTab) {
+        isHistoryOpen = false
+        historyScreenContainer.visibility = View.GONE
         currentTab = tab
         tabVideosContainer.visibility = if (tab == MainTab.VIDEOS) View.VISIBLE else View.GONE
         tabFavoritesContainer.visibility = if (tab == MainTab.FAVORITES) View.VISIBLE else View.GONE
@@ -734,6 +762,21 @@ class MainActivity : ComponentActivity() {
             filledIcon = R.drawable.ic_star_filled,
             outlineIcon = R.drawable.ic_star_outline
         )
+    }
+
+    private fun openHistoryScreen() {
+        isHistoryOpen = true
+        tabVideosContainer.visibility = View.GONE
+        tabFavoritesContainer.visibility = View.GONE
+        fileManagerRoot.visibility = View.GONE
+        historyScreenContainer.visibility = View.VISIBLE
+        renderHistoryScreen()
+    }
+
+    private fun closeHistoryScreen() {
+        isHistoryOpen = false
+        historyScreenContainer.visibility = View.GONE
+        selectTab(currentTab)
     }
 
     private fun updateNavItem(
@@ -851,11 +894,38 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun renderFavoritesTab() {
-        val history = prefs.getHistory()
         val favUris = prefs.getFavorites()
-        val continueItems = prefs.getContinueWatchingItems(limit = 10)
-
         val favItems = allLibraryVideos.filter { favUris.contains(it.uri.toString()) }
+        val inflater = LayoutInflater.from(this)
+
+        favoritesListContainer.removeAllViews()
+        if (favItems.isNotEmpty()) {
+            sectionFavoritesList.visibility = View.VISIBLE
+            favItems.forEach { item ->
+                favoritesListContainer.addView(
+                    buildSimpleVideoRow(
+                        inflater = inflater,
+                        parent = favoritesListContainer,
+                        uri = item.uri,
+                        name = item.displayName,
+                        mime = item.mimeType,
+                        durationMs = item.durationMs,
+                        sizeBytes = item.sizeBytes,
+                        isFav = true,
+                        resumeMs = prefs.getSavedPosition(item.uri.toString())
+                    )
+                )
+            }
+            favoritesEmptyState.visibility = View.GONE
+        } else {
+            sectionFavoritesList.visibility = View.GONE
+            favoritesEmptyState.visibility = View.VISIBLE
+        }
+    }
+
+    private fun renderHistoryScreen() {
+        val history = prefs.getHistory()
+        val continueItems = prefs.getContinueWatchingItems(limit = 10)
         val inflater = LayoutInflater.from(this)
 
         // Continuar assistindo (valida existência das URIs em background para evitar falhas)
@@ -921,32 +991,21 @@ class MainActivity : ComponentActivity() {
             sectionContinueWatching.visibility = View.GONE
         }
 
-        // Favoritos
-        favoritesListContainer.removeAllViews()
-        if (favItems.isNotEmpty()) {
-            sectionFavoritesList.visibility = View.VISIBLE
-            favItems.forEach { item ->
-                favoritesListContainer.addView(buildSimpleVideoRow(inflater, favoritesListContainer, item.uri, item.displayName, item.mimeType, item.durationMs, item.sizeBytes, isFav = true))
-            }
-        } else {
-            sectionFavoritesList.visibility = View.GONE
-        }
-
         // Histórico recente
         recentHistoryContainer.removeAllViews()
         if (history.isNotEmpty()) {
             sectionRecentHistory.visibility = View.VISIBLE
-            history.take(15).forEach { entry ->
+            history.take(20).forEach { entry ->
                 val uri = Uri.parse(entry.uriString)
                 recentHistoryContainer.addView(
                     buildSimpleVideoRow(
-                        inflater,
-                        recentHistoryContainer,
-                        uri,
-                        entry.displayName,
-                        entry.mimeType,
-                        entry.durationMs,
-                        entry.sizeBytes,
+                        inflater = inflater,
+                        parent = recentHistoryContainer,
+                        uri = uri,
+                        name = entry.displayName,
+                        mime = entry.mimeType,
+                        durationMs = entry.durationMs,
+                        sizeBytes = entry.sizeBytes,
                         isFav = prefs.isFavorite(entry.uriString),
                         resumeMs = prefs.getSavedPosition(entry.uriString)
                     )
@@ -956,8 +1015,9 @@ class MainActivity : ComponentActivity() {
             sectionRecentHistory.visibility = View.GONE
         }
 
-        val anyContent = continueItems.isNotEmpty() || favItems.isNotEmpty() || history.isNotEmpty()
-        favoritesEmptyState.visibility = if (anyContent) View.GONE else View.VISIBLE
+        val anyContent = continueItems.isNotEmpty() || history.isNotEmpty()
+        btnClearHistory.visibility = if (anyContent) View.VISIBLE else View.GONE
+        historyEmptyState.visibility = if (anyContent) View.GONE else View.VISIBLE
     }
 
     private fun buildSimpleVideoRow(
@@ -979,6 +1039,7 @@ class MainActivity : ComponentActivity() {
         val tvDur = row.findViewById<TextView>(R.id.tvVideoDuration)
         val tvResume = row.findViewById<TextView>(R.id.tvVideoResume)
         val btnFav = row.findViewById<ImageButton>(R.id.btnVideoFavorite)
+        val btnMore = row.findViewById<ImageButton>(R.id.btnVideoMore)
 
         tvTitle.text = name
         tvMeta.text = VideoLibraryRepository.formatBytes(sizeBytes).ifBlank { getString(R.string.nav_videos) }
@@ -991,8 +1052,12 @@ class MainActivity : ComponentActivity() {
         btnFav.setColorFilter(ContextCompat.getColor(this, if (isFav) R.color.accent_primary else R.color.text_secondary))
         btnFav.setOnClickListener {
             prefs.toggleFavorite(uri.toString())
-            renderFavoritesTab()
+            if (isHistoryOpen) renderHistoryScreen()
+            else renderFavoritesTab()
             videoAdapter.notifyDataSetChanged()
+        }
+        btnMore.setOnClickListener {
+            openVideoOptions(uri, name, mime)
         }
         ioScope.launch {
             val bmp = libraryRepository.loadThumbnail(uri, 280, 158)
@@ -1011,6 +1076,39 @@ class MainActivity : ComponentActivity() {
         }
         row.layoutParams = lp
         return row
+    }
+
+    private fun openVideoOptions(uri: Uri, displayName: String, mimeType: String?) {
+        val key = uri.toString()
+        val isFav = prefs.isFavorite(key)
+        val savedPos = prefs.getSavedPosition(key)
+        PlayerSheetsHelper.showVideoOptionsSheet(
+            activity = this,
+            displayName = displayName,
+            isFavorite = isFav,
+            hasSavedProgress = savedPos > 0L,
+            onPlay = { playVideo(uri, displayName, mimeType, startPositionMs = savedPos) },
+            onOpenInPip = {
+                openMultipleInPip(
+                    items = listOf(uri to mimeType),
+                    preferFfmpeg = prefs.enginePreference == PlaybackPrefsStore.EnginePreference.FFMPEG
+                )
+            },
+            onToggleFavorite = {
+                prefs.toggleFavorite(key)
+                videoAdapter.notifyDataSetChanged()
+                if (isHistoryOpen) renderHistoryScreen()
+                else if (currentTab == MainTab.FAVORITES) renderFavoritesTab()
+            },
+            onRestart = if (savedPos > 0L) {
+                {
+                    prefs.resetPosition(key)
+                    Toast.makeText(this, R.string.continue_restart_toast, Toast.LENGTH_SHORT).show()
+                    playVideo(uri, displayName, mimeType, startPositionMs = 0L)
+                }
+            } else null,
+            onOpenInChrome = { openInChromeExternally(uri, mimeType) }
+        )
     }
 
     private fun toggleSelection(uriKey: String) {
@@ -1065,7 +1163,8 @@ class MainActivity : ComponentActivity() {
             },
             onRequestStorage = { requestAllFilesAccess() },
             onRequestOverlay = { openOverlayPermissionSettings() },
-            onRequestNotifications = { requestNotificationPermissionIfNeeded() }
+            onRequestNotifications = { requestNotificationPermissionIfNeeded() },
+            onOpenHistory = { openHistoryScreen() }
         )
     }
 
@@ -1229,14 +1328,6 @@ class MainActivity : ComponentActivity() {
         currentVideoMimeType = current.mimeType
 
         val engine = engineOverride ?: prefs.enginePreference
-        if (engine == PlaybackPrefsStore.EnginePreference.CHROME) {
-            if (queueManager.hasQueue()) {
-                Toast.makeText(this, R.string.queue_chrome_unsupported, Toast.LENGTH_LONG).show()
-            }
-            openInChromeCustomTabs(current.uri)
-            return
-        }
-
         val initialDecoderMode = when (engine) {
             PlaybackPrefsStore.EnginePreference.FFMPEG -> AdaptivePlaybackSupport.DecoderMode.FFMPEG_PREFERRED
             PlaybackPrefsStore.EnginePreference.SOFTWARE -> AdaptivePlaybackSupport.DecoderMode.SOFTWARE_FALLBACK
@@ -1267,11 +1358,6 @@ class MainActivity : ComponentActivity() {
             currentVideoUri = uri
             currentVideoName = displayName.ifBlank { displayNameFromUri(uri) }
             currentVideoMimeType = mimeType
-            if (engine == PlaybackPrefsStore.EnginePreference.CHROME) {
-                Toast.makeText(this, R.string.queue_chrome_unsupported, Toast.LENGTH_LONG).show()
-                openInChromeCustomTabs(uri)
-                return
-            }
             val initialDecoderMode = when (engine) {
                 PlaybackPrefsStore.EnginePreference.FFMPEG -> AdaptivePlaybackSupport.DecoderMode.FFMPEG_PREFERRED
                 PlaybackPrefsStore.EnginePreference.SOFTWARE -> AdaptivePlaybackSupport.DecoderMode.SOFTWARE_FALLBACK
@@ -1510,7 +1596,9 @@ class MainActivity : ComponentActivity() {
         val lp = window.attributes
         lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         window.attributes = lp
-        if (currentTab == MainTab.FAVORITES) renderFavoritesTab() else videoAdapter.notifyDataSetChanged()
+        if (isHistoryOpen) renderHistoryScreen()
+        else if (currentTab == MainTab.FAVORITES) renderFavoritesTab()
+        else videoAdapter.notifyDataSetChanged()
     }
 
     private fun saveCurrentPlaybackPosition() {
@@ -1533,10 +1621,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stepPlaylist(delta: Int) {
-        if (prefs.enginePreference == PlaybackPrefsStore.EnginePreference.CHROME) {
-            Toast.makeText(this, R.string.queue_chrome_unsupported, Toast.LENGTH_SHORT).show()
-            return
-        }
         val player = exoPlayer
         if (queueManager.hasQueue() && player != null) {
             val targetItem = queueManager.moveRelative(delta, wrapAround = true) ?: return
@@ -1581,7 +1665,7 @@ class MainActivity : ComponentActivity() {
                 val item = queueManager.selectIndex(idx) ?: return@showQueueSheet
                 prefs.saveQueue(queueManager.snapshot(), queueManager.currentIndex)
                 saveCurrentPlaybackPosition()
-                if (player != null && prefs.enginePreference != PlaybackPrefsStore.EnginePreference.CHROME) {
+                if (player != null) {
                     player.seekToDefaultPosition(idx)
                     player.play()
                     currentVideoUri = item.uri
@@ -1599,9 +1683,7 @@ class MainActivity : ComponentActivity() {
             onMoveItem = { from, to ->
                 val moved = queueManager.moveItem(from, to)
                 if (moved) {
-                    if (prefs.enginePreference != PlaybackPrefsStore.EnginePreference.CHROME) {
-                        exoPlayer?.moveMediaItem(from, to)
-                    }
+                    exoPlayer?.moveMediaItem(from, to)
                     prefs.saveQueue(queueManager.snapshot(), queueManager.currentIndex)
                     updateQueueChipUi()
                 }
@@ -1610,9 +1692,7 @@ class MainActivity : ComponentActivity() {
             onRemoveItem = { idx ->
                 val removedCurrent = idx == queueManager.currentIndex
                 val removed = queueManager.removeAt(idx) ?: return@showQueueSheet false
-                if (prefs.enginePreference != PlaybackPrefsStore.EnginePreference.CHROME) {
-                    exoPlayer?.removeMediaItem(idx)
-                }
+                exoPlayer?.removeMediaItem(idx)
                 activeSubtitleByUri.remove(removed.uri.toString())
                 Toast.makeText(this, R.string.queue_removed_toast, Toast.LENGTH_SHORT).show()
                 if (queueManager.size() == 0) {
@@ -1641,10 +1721,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openSubtitlesSheet() {
-        if (prefs.enginePreference == PlaybackPrefsStore.EnginePreference.CHROME) {
-            Toast.makeText(this, R.string.subtitles_chrome_unsupported, Toast.LENGTH_LONG).show()
-            return
-        }
         val uriKey = currentVideoUri?.toString().orEmpty()
         val extras = externalSubtitlesByUri[uriKey].orEmpty()
         val activeExternal = activeSubtitleByUri[uriKey]
@@ -1870,9 +1946,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openPlayerMoreSheet() {
+        val canOpenInChrome = currentVideoUri != null && !queueManager.hasQueue()
         PlayerSheetsHelper.showPlayerMoreSheet(
             activity = this,
             prefs = prefs,
+            canOpenInChrome = canOpenInChrome,
             onQueue = { openQueueSheet() },
             onSpeed = { openSpeedSheet() },
             onAspect = { openAspectSheet() },
@@ -1909,19 +1987,36 @@ class MainActivity : ComponentActivity() {
                     playVideo(uri, currentVideoName, currentVideoMimeType, startPositionMs = pos, engineOverride = engine)
                 }
             },
+            onOpenInChrome = {
+                val uri = currentVideoUri ?: return@showPlayerMoreSheet
+                openInChromeExternally(uri, currentVideoMimeType)
+            },
             onInfo = { openPlaybackInfoSheet() }
         )
     }
 
-    private fun openInChromeCustomTabs(uri: Uri) {
-        releasePlayer()
-        Toast.makeText(this, R.string.media_session_chrome_unsupported, Toast.LENGTH_SHORT).show()
-        if (tryLaunchChromeIntentDispatcher(uri)) return
+    /**
+     * Abre um vídeo individual externamente no Chrome priorizando `Content / IntentDispatcher`
+     * (converte `file://` para `content://` via FileProvider quando necessário), mantendo
+     * o servidor HTTP Range 206 apenas como fallback secundário.
+     * Não libera nem interrompe o player atual se o Chrome não estiver disponível ou se o lançamento falhar.
+     */
+    private fun openInChromeExternally(uri: Uri, hintMimeType: String? = null) {
+        val chromeInstalled = runCatching {
+            packageManager.getPackageInfo(ChromeIntentHelper.CHROME_PACKAGE, 0)
+            true
+        }.getOrDefault(false)
+
+        if (tryLaunchChromeIntentDispatcher(uri, hintMimeType, chromeInstalled)) {
+            exoPlayer?.pause()
+            Toast.makeText(this, R.string.toast_chrome_content, Toast.LENGTH_SHORT).show()
+            return
+        }
 
         ioScope.launch {
             val url = runCatching { localVideoServer.serveUri(uri) }.getOrElse {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MainActivity, R.string.error_server_failed, Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, R.string.chrome_open_failed_error, Toast.LENGTH_LONG).show()
                 }
                 return@launch
             }
@@ -1931,57 +2026,87 @@ class MainActivity : ComponentActivity() {
                     .setShowTitle(false)
                     .setUrlBarHidingEnabled(true)
                     .build()
+                val viewIntent = Intent(Intent.ACTION_VIEW, parsedUri)
+                val canOpenCustomTab = chromeInstalled ||
+                    runCatching { packageManager.resolveActivity(customTabsIntent.intent.setData(parsedUri), 0) != null }.getOrDefault(false)
+                val canOpenBrowser = runCatching { packageManager.resolveActivity(viewIntent, 0) != null }.getOrDefault(false)
+
+                if (!canOpenCustomTab && !canOpenBrowser) {
+                    Toast.makeText(this@MainActivity, R.string.chrome_unavailable_error, Toast.LENGTH_LONG).show()
+                    return@withContext
+                }
                 try {
-                    Toast.makeText(this@MainActivity, R.string.toast_chrome_launched, Toast.LENGTH_SHORT).show()
+                    if (chromeInstalled) {
+                        customTabsIntent.intent.setPackage(ChromeIntentHelper.CHROME_PACKAGE)
+                    }
                     customTabsIntent.launchUrl(this@MainActivity, parsedUri)
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(this@MainActivity, R.string.toast_chrome_fallback, Toast.LENGTH_SHORT).show()
-                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, parsedUri)) }
+                    exoPlayer?.pause()
+                    Toast.makeText(this@MainActivity, R.string.toast_chrome_launched, Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {
+                    runCatching {
+                        startActivity(viewIntent)
+                        exoPlayer?.pause()
+                        Toast.makeText(this@MainActivity, R.string.toast_chrome_fallback, Toast.LENGTH_SHORT).show()
+                    }.onFailure {
+                        Toast.makeText(this@MainActivity, R.string.chrome_unavailable_error, Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
     }
 
-    private fun tryLaunchChromeIntentDispatcher(uri: Uri): Boolean {
-        if (!uri.scheme.equals("content", ignoreCase = true)) return false
-        val mimeType = resolveVideoMimeType(uri)
-        val baseIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, mimeType)
-            clipData = ClipData.newRawUri("", uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addCategory(Intent.CATEGORY_DEFAULT)
-            addCategory(Intent.CATEGORY_BROWSABLE)
+    private fun tryLaunchChromeIntentDispatcher(
+        uri: Uri,
+        hintMimeType: String? = null,
+        chromeInstalled: Boolean = false
+    ): Boolean {
+        val contentUri = ChromeIntentHelper.ensureContentUri(this, uri) ?: return false
+        val mimeType = resolveVideoMimeType(uri, hintMimeType)
+        val explicitIntent = ChromeIntentHelper.buildDispatcherIntent(contentUri, mimeType)
+        val packageIntent = ChromeIntentHelper.buildPackageIntent(contentUri, mimeType)
+
+        val candidates = buildList {
+            if (chromeInstalled || runCatching { packageManager.resolveActivity(explicitIntent, 0) != null }.getOrDefault(false)) {
+                add(explicitIntent)
+            }
+            if (chromeInstalled || runCatching { packageManager.resolveActivity(packageIntent, 0) != null }.getOrDefault(false)) {
+                add(packageIntent)
+            }
         }
-        val explicitIntent = Intent(baseIntent).apply {
-            component = ComponentName(CHROME_PACKAGE, CHROME_INTENT_DISPATCHER)
+        if (candidates.isEmpty()) return false
+
+        runCatching {
+            grantUriPermission(
+                ChromeIntentHelper.CHROME_PACKAGE,
+                contentUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
         }
-        val candidate = if (runCatching { packageManager.resolveActivity(explicitIntent, 0) != null }.getOrDefault(false)) {
-            explicitIntent
-        } else {
-            Intent(baseIntent).apply { setPackage(CHROME_PACKAGE) }
+        for (candidate in candidates) {
+            val launched = runCatching {
+                startActivity(candidate)
+                true
+            }.onFailure { e ->
+                Log.w(TAG, "Chrome IntentDispatcher recusou tentativa; tentando alternativa", e)
+            }.getOrDefault(false)
+            if (launched) return true
         }
-        if (!runCatching { packageManager.resolveActivity(candidate, 0) != null }.getOrDefault(false)) return false
-        return try {
-            runCatching { grantUriPermission(CHROME_PACKAGE, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            Toast.makeText(this, R.string.toast_chrome_content, Toast.LENGTH_SHORT).show()
-            startActivity(candidate)
-            true
-        } catch (e: Exception) {
-            Log.w(TAG, "Chrome IntentDispatcher recusou URI; usando fallback HTTP", e)
-            false
-        }
+        return false
     }
 
-    private fun resolveVideoMimeType(uri: Uri): String {
-        currentVideoMimeType?.takeIf { it.isNotBlank() }?.let { return it }
-        VideoSignatureDetector.detect(contentResolver, uri)?.mimeType?.let { return it }
-        val type = runCatching { contentResolver.getType(uri) }.getOrNull()
-        if (!type.isNullOrBlank() && type != "application/octet-stream") return type
+    private fun resolveVideoMimeType(uri: Uri, hintMimeType: String? = null): String {
+        val detected = VideoSignatureDetector.detect(contentResolver, uri)?.mimeType
+        val resolverType = runCatching { contentResolver.getType(uri) }.getOrNull()
         val ext = MimeTypeMap.getFileExtensionFromUrl(uri.toString())
         val mapped = ext?.takeIf { it.isNotBlank() }?.let {
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.lowercase(Locale.ROOT))
         }
-        return mapped?.takeIf { it.isNotBlank() } ?: "video/mp4"
+        return ChromeIntentHelper.normalizeVideoMimeType(
+            hintMimeType = hintMimeType ?: currentVideoMimeType,
+            detectedMimeType = detected,
+            resolverMimeType = resolverType,
+            extensionMimeType = mapped
+        )
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -2223,8 +2348,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "MediaDocPlayer"
-        private const val CHROME_PACKAGE = "com.android.chrome"
-        private const val CHROME_INTENT_DISPATCHER = "com.google.android.apps.chrome.IntentDispatcher"
         const val ACTION_OPEN_FROM_PIP = "com.example.action.OPEN_FROM_PIP"
         const val EXTRA_RESUME_POS_MS = "extra_resume_pos_ms"
         const val EXTRA_MIME_TYPE_HINT = "extra_mime_type_hint"

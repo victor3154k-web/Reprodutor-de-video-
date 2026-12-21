@@ -123,4 +123,14 @@
         android:contentDescription="@string/cd_favorite_toggle"
         android:scaleType="centerInside"
         android:src="@drawable/ic_star_outline" />
+
+    <ImageButton
+        android:id="@+id/btnVideoMore"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/cd_video_more"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_more_vert"
+        android:tint="@color/text_secondary" />
 </LinearLayout>

@@ -18,7 +18,6 @@ internal class PlaybackPrefsStore(context: Context) {
         AUTO,
         HARDWARE,
         FFMPEG,
-        CHROME,
         SOFTWARE
     }
 

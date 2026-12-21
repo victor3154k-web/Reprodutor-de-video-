@@ -127,13 +127,6 @@ internal object PlayerSheetsHelper {
                 onClick = { onSelectEngine(PlaybackPrefsStore.EnginePreference.FFMPEG) }
             )
             sheet.addOption(
-                title = activity.getString(R.string.engine_chrome_title),
-                subtitle = activity.getString(R.string.engine_chrome_desc),
-                iconRes = R.drawable.ic_chrome,
-                selected = current == PlaybackPrefsStore.EnginePreference.CHROME,
-                onClick = { onSelectEngine(PlaybackPrefsStore.EnginePreference.CHROME) }
-            )
-            sheet.addOption(
                 title = activity.getString(R.string.engine_software_title),
                 subtitle = activity.getString(R.string.engine_software_desc),
                 iconRes = R.drawable.ic_auto_engine,
@@ -154,7 +147,8 @@ internal object PlayerSheetsHelper {
         onEngineChanged: (PlaybackPrefsStore.EnginePreference) -> Unit,
         onRequestStorage: () -> Unit,
         onRequestOverlay: () -> Unit,
-        onRequestNotifications: () -> Unit
+        onRequestNotifications: () -> Unit,
+        onOpenHistory: () -> Unit
     ) {
         val engineLabel = engineShortLabel(activity, prefs.enginePreference)
         val sheet = OneUiBottomSheet(activity, activity.getString(R.string.settings_title))
@@ -165,6 +159,12 @@ internal object PlayerSheetsHelper {
             iconRes = R.drawable.ic_auto_engine,
             valueText = engineLabel,
             onClick = { showEngineSheet(activity, prefs, darkSurface = false, onSelectEngine = onEngineChanged) }
+        )
+        sheet.addOption(
+            title = activity.getString(R.string.history_title),
+            subtitle = activity.getString(R.string.history_shortcut_desc),
+            iconRes = R.drawable.ic_history,
+            onClick = onOpenHistory
         )
         sheet.addToggleOption(
             title = activity.getString(R.string.settings_resume_label),
@@ -732,9 +732,59 @@ internal object PlayerSheetsHelper {
         sheet.show()
     }
 
+    fun showVideoOptionsSheet(
+        activity: Activity,
+        displayName: String,
+        isFavorite: Boolean,
+        hasSavedProgress: Boolean,
+        onPlay: () -> Unit,
+        onOpenInPip: () -> Unit,
+        onToggleFavorite: () -> Unit,
+        onRestart: (() -> Unit)? = null,
+        onOpenInChrome: () -> Unit
+    ) {
+        val sheet = OneUiBottomSheet(
+            context = activity,
+            title = PlaybackDiagnostics.sanitizeFileName(displayName),
+            darkSurface = false
+        )
+            .addOption(
+                title = activity.getString(R.string.video_options_play),
+                iconRes = R.drawable.ic_play_film,
+                onClick = onPlay
+            )
+            .addOption(
+                title = activity.getString(R.string.video_options_pip),
+                iconRes = R.drawable.ic_pip,
+                onClick = onOpenInPip
+            )
+            .addOption(
+                title = activity.getString(
+                    if (isFavorite) R.string.video_options_unfavorite else R.string.video_options_favorite
+                ),
+                iconRes = if (isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
+                onClick = onToggleFavorite
+            )
+        if (hasSavedProgress && onRestart != null) {
+            sheet.addOption(
+                title = activity.getString(R.string.video_options_restart),
+                iconRes = R.drawable.ic_restart,
+                onClick = onRestart
+            )
+        }
+        sheet.addOption(
+            title = activity.getString(R.string.action_open_in_chrome),
+            subtitle = activity.getString(R.string.action_open_in_chrome_desc),
+            iconRes = R.drawable.ic_chrome,
+            onClick = onOpenInChrome
+        )
+        sheet.show()
+    }
+
     fun showPlayerMoreSheet(
         activity: Activity,
         prefs: PlaybackPrefsStore,
+        canOpenInChrome: Boolean,
         onQueue: () -> Unit,
         onSpeed: () -> Unit,
         onAspect: () -> Unit,
@@ -744,10 +794,11 @@ internal object PlayerSheetsHelper {
         onLoop: () -> Unit,
         onPip: () -> Unit,
         onEngine: () -> Unit,
+        onOpenInChrome: () -> Unit,
         onInfo: () -> Unit
     ) {
         val engineLabel = engineShortLabel(activity, prefs.enginePreference)
-        OneUiBottomSheet(activity, activity.getString(R.string.sheet_more_title), darkSurface = true)
+        val sheet = OneUiBottomSheet(activity, activity.getString(R.string.sheet_more_title), darkSurface = true)
             .addOption(
                 title = activity.getString(R.string.sheet_queue_title),
                 iconRes = R.drawable.ic_queue,
@@ -794,12 +845,20 @@ internal object PlayerSheetsHelper {
                 iconRes = R.drawable.ic_pip,
                 onClick = onPip
             )
-            .addOption(
-                title = activity.getString(R.string.sheet_playback_info_title),
-                iconRes = R.drawable.ic_info,
-                onClick = onInfo
+        if (canOpenInChrome) {
+            sheet.addOption(
+                title = activity.getString(R.string.action_open_in_chrome),
+                subtitle = activity.getString(R.string.action_open_in_chrome_desc),
+                iconRes = R.drawable.ic_chrome,
+                onClick = onOpenInChrome
             )
-            .show()
+        }
+        sheet.addOption(
+            title = activity.getString(R.string.sheet_playback_info_title),
+            iconRes = R.drawable.ic_info,
+            onClick = onInfo
+        )
+        sheet.show()
     }
 
     fun engineShortLabel(activity: Activity, pref: PlaybackPrefsStore.EnginePreference): String {
@@ -808,7 +867,6 @@ internal object PlayerSheetsHelper {
                 PlaybackPrefsStore.EnginePreference.AUTO -> R.string.engine_auto_short
                 PlaybackPrefsStore.EnginePreference.HARDWARE -> R.string.engine_hw_short
                 PlaybackPrefsStore.EnginePreference.FFMPEG -> R.string.engine_ffmpeg_short
-                PlaybackPrefsStore.EnginePreference.CHROME -> R.string.engine_chrome_short
                 PlaybackPrefsStore.EnginePreference.SOFTWARE -> R.string.engine_software_short
             }
         )
