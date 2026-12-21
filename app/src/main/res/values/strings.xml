@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">MediaDoc Player</string>
     <string name="empty_title">Reprodutor Multi-Motor</string>
-    <string name="empty_subtitle">Escolha o motor de reprodução e abra um vídeo local sem permissões de armazenamento.</string>
+    <string name="empty_subtitle">Escolha o motor de reprodução, abra um vídeo ou reproduza vários ao mesmo tempo em Multi-PiP.</string>
     <string name="section_engine">Motor de reprodução</string>
 
     <string name="engine_hw_title">ExoPlayer (Hardware Nativo)</string>
@@ -12,29 +12,46 @@
     <string name="engine_ffmpeg_desc">Prioriza extensão FFmpeg e fallback para vídeos 2K, AV1 e VP9 pesados.</string>
     <string name="engine_ffmpeg_short">FFmpeg</string>
 
-    <string name="engine_chrome_title">Chrome Custom Tabs</string>
-    <string name="engine_chrome_desc">Servidor HTTP local (127.0.0.1) com Range 206 no motor do Chrome.</string>
+    <string name="engine_chrome_title">Chrome (IntentDispatcher / Content)</string>
+    <string name="engine_chrome_desc">Abre content:// direto no Chrome (zero cópia) com fallback HTTP local.</string>
     <string name="engine_chrome_short">Chrome</string>
 
     <string name="select_video">Selecionar vídeo</string>
+    <string name="open_multi_pip">Abrir Multi-PiP</string>
+    <string name="float_current_pip">Destacar PiP</string>
+    <string name="add_multi_pip">+ Multi-PiP</string>
+    <string name="close_all_pip">Fechar PiPs (%1$d)</string>
     <string name="change_video">Trocar vídeo</string>
     <string name="loop_on">Loop: ON</string>
     <string name="loop_off">Loop: OFF</string>
+    <string name="pip_window_label">PiP</string>
+    <string name="pip_window_label_numbered">PiP #%1$d</string>
 
     <string name="cd_app_emblem">Ícone do reprodutor de vídeo</string>
     <string name="cd_select_video">Abrir seletor de vídeos do dispositivo</string>
+    <string name="cd_open_multi_pip">Selecionar vários vídeos para abrir em janelas flutuantes</string>
+    <string name="cd_float_current_pip">Enviar vídeo atual para janela PiP flutuante</string>
+    <string name="cd_close_all_pip">Fechar todas as janelas PiP abertas</string>
     <string name="cd_change_video">Selecionar outro vídeo</string>
     <string name="cd_toggle_loop">Alternar repetição automática no ExoPlayer</string>
     <string name="cd_engine_hw">Selecionar motor ExoPlayer com hardware nativo</string>
     <string name="cd_engine_ffmpeg">Selecionar motor ExoPlayer com FFmpeg</string>
-    <string name="cd_engine_chrome">Selecionar motor Chrome Custom Tabs</string>
+    <string name="cd_engine_chrome">Selecionar motor Chrome direto via Content URI</string>
+    <string name="cd_pip_mute">Ativar ou desativar som desta janela</string>
+    <string name="cd_pip_play_pause">Reproduzir ou pausar esta janela</string>
+    <string name="cd_pip_loop">Alternar repetição desta janela</string>
+    <string name="cd_pip_close">Fechar esta janela PiP</string>
+    <string name="cd_pip_resize">Arraste para redimensionar a janela PiP</string>
 
     <string name="toast_loop_enabled">Loop ativado (ExoPlayer)</string>
     <string name="toast_loop_disabled">Loop desativado</string>
     <string name="toast_engine_hw">ExoPlayer (Hardware Nativo)</string>
     <string name="toast_engine_ffmpeg">ExoPlayer + FFmpeg (Preferencial)</string>
+    <string name="toast_chrome_content">Abrindo direto no Chrome (Content URI)…</string>
     <string name="toast_chrome_launched">Abrindo no Chrome Custom Tabs…</string>
     <string name="toast_chrome_fallback">Custom Tabs indisponível; abrindo no navegador padrão.</string>
+    <string name="toast_pip_added">Vídeo aberto em janela PiP flutuante</string>
+    <string name="toast_multi_pip_added">%1$d janelas PiP abertas</string>
     <string name="error_no_video_uri">Não foi possível abrir o vídeo selecionado.</string>
     <string name="error_picker_unavailable">Seletor de mídia indisponível neste dispositivo.</string>
     <string name="error_server_failed">Falha ao iniciar o servidor HTTP local.</string>

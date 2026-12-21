@@ -1,13 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     Nenhuma permissão manual de armazenamento é declarada:
-    o seletor utiliza ActivityResultContracts.PickVisualMedia (VideoOnly),
+    o seletor utiliza ActivityResultContracts.PickVisualMedia / PickMultipleVisualMedia (VideoOnly),
     e arquivos externos chegam via Intents ACTION_VIEW / ACTION_SEND com URI temporária.
-    A permissão INTERNET é usada apenas para o ServerSocket local (127.0.0.1) do Custom Tabs.
+    A permissão INTERNET é usada apenas como fallback pelo ServerSocket local (127.0.0.1).
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Visibilidade de pacotes no Android 11+ para abrir vídeos direto no Chrome IntentDispatcher -->
+    <queries>
+        <package android:name="com.android.chrome" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data
+                android:mimeType="video/*"
+                android:scheme="content" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="true"
@@ -21,11 +32,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication">
 
-        <!--
-            configChanges evita recriar a Activity e reiniciar o vídeo ao girar a tela
-            ou alternar tela cheia.
-            launchMode="singleTop" entrega novos vídeos via onNewIntent quando o app já está aberto.
-        -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
@@ -34,13 +40,11 @@
             android:launchMode="singleTop"
             android:theme="@style/Theme.MyApplication">
 
-            <!-- Entrada principal na tela inicial -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Permite abrir vídeos diretamente da galeria ou gerenciador de arquivos -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -50,7 +54,6 @@
                 <data android:mimeType="video/*" />
             </intent-filter>
 
-            <!-- Permite receber vídeos compartilhados via menu Compartilhar -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

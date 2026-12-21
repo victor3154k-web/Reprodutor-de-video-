@@ -1,6 +1,8 @@
 package com.example
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
@@ -10,6 +12,7 @@ import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.webkit.MimeTypeMap
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -117,6 +120,15 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var btnSelectVideo: LinearLayout
     private lateinit var btnChangeVideo: LinearLayout
+    private lateinit var btnEmptyMultiPip: LinearLayout
+    private lateinit var btnEmptyCloseAllPip: LinearLayout
+    private lateinit var tvEmptyCloseAllPip: TextView
+    private lateinit var btnFloatCurrentPip: LinearLayout
+    private lateinit var btnPlayerMultiPip: LinearLayout
+    private lateinit var btnCloseAllPip: LinearLayout
+    private lateinit var tvCloseAllPip: TextView
+    private lateinit var multiPipContainer: FrameLayout
+    private lateinit var multiPipManager: MultiPipManager
 
     // Estado do player e da reprodução
     private var selectedEngine: PlaybackEngine = PlaybackEngine.EXOPLAYER_HARDWARE
@@ -125,7 +137,7 @@ class MainActivity : ComponentActivity() {
     private var currentVideoUri: Uri? = null
     private var exoPlayer: ExoPlayer? = null
 
-    // Escopo dedicado de I/O para o servidor HTTP local do Chrome Custom Tabs
+    // Escopo dedicado de I/O para o servidor HTTP local (fallback do Custom Tabs)
     private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var localVideoServer: LocalHttpVideoServer
 
@@ -135,6 +147,29 @@ class MainActivity : ComponentActivity() {
             if (uri != null) {
                 currentVideoUri = uri
                 playWithSelectedEngine(uri, startPositionMs = 0L, playWhenReady = true)
+            }
+        }
+
+    // Seletor múltiplo oficial de vídeos para abrir várias janelas PiP simultaneamente
+    private val pickMultipleVideosLauncher =
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris: List<Uri> ->
+            if (uris.isNotEmpty()) {
+                val preferFfmpeg = (selectedEngine == PlaybackEngine.EXOPLAYER_FFMPEG)
+                uris.forEach { uri ->
+                    multiPipManager.addWindow(
+                        uri = uri,
+                        preferFfmpeg = preferFfmpeg,
+                        loopEnabled = true,
+                        playWhenReady = true
+                    )
+                }
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val msg = if (uris.size == 1) {
+                    getString(R.string.toast_pip_added)
+                } else {
+                    getString(R.string.toast_multi_pip_added, uris.size)
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -153,6 +188,9 @@ class MainActivity : ComponentActivity() {
         localVideoServer = LocalHttpVideoServer(contentResolver, serverScope)
 
         bindViews()
+        multiPipManager = MultiPipManager(this, multiPipContainer) { count ->
+            updatePipCountUi(count)
+        }
         setupWindowInsets()
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
 
@@ -165,6 +203,7 @@ class MainActivity : ComponentActivity() {
         setFullscreen(false)
         updateEngineSelectionUi()
         updateLoopUi()
+        updatePipCountUi(0)
 
         bindListeners()
 
@@ -180,11 +219,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         exoPlayer?.pause()
+        multiPipManager.pauseAll()
         super.onPause()
     }
 
     override fun onDestroy() {
         releasePlayer()
+        multiPipManager.closeAll()
         localVideoServer.stop()
         serverScope.cancel()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -232,6 +273,14 @@ class MainActivity : ComponentActivity() {
 
         btnSelectVideo = findViewById(R.id.btnSelectVideo)
         btnChangeVideo = findViewById(R.id.btnChangeVideo)
+        btnEmptyMultiPip = findViewById(R.id.btnEmptyMultiPip)
+        btnEmptyCloseAllPip = findViewById(R.id.btnEmptyCloseAllPip)
+        tvEmptyCloseAllPip = findViewById(R.id.tvEmptyCloseAllPip)
+        btnFloatCurrentPip = findViewById(R.id.btnFloatCurrentPip)
+        btnPlayerMultiPip = findViewById(R.id.btnPlayerMultiPip)
+        btnCloseAllPip = findViewById(R.id.btnCloseAllPip)
+        tvCloseAllPip = findViewById(R.id.tvCloseAllPip)
+        multiPipContainer = findViewById(R.id.multiPipContainer)
     }
 
     private fun bindListeners() {
@@ -250,6 +299,11 @@ class MainActivity : ComponentActivity() {
 
         btnSelectVideo.setOnClickListener { openVideoPicker() }
         btnChangeVideo.setOnClickListener { openVideoPicker() }
+        btnEmptyMultiPip.setOnClickListener { openMultiPipPicker() }
+        btnPlayerMultiPip.setOnClickListener { openMultiPipPicker() }
+        btnFloatCurrentPip.setOnClickListener { floatCurrentVideoToPip() }
+        btnEmptyCloseAllPip.setOnClickListener { multiPipManager.closeAll() }
+        btnCloseAllPip.setOnClickListener { multiPipManager.closeAll() }
     }
 
     /**
@@ -282,6 +336,7 @@ class MainActivity : ComponentActivity() {
                     right = baseTopBarRight + bars.right
                 )
             }
+            multiPipManager.updateSafeInsets(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
     }
@@ -294,6 +349,58 @@ class MainActivity : ComponentActivity() {
         } catch (e: ActivityNotFoundException) {
             Log.e(TAG, "Photo Picker indisponível", e)
             Toast.makeText(this, R.string.error_picker_unavailable, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun openMultiPipPicker() {
+        try {
+            pickMultipleVideosLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+            )
+        } catch (e: ActivityNotFoundException) {
+            Log.e(TAG, "Seletor múltiplo indisponível", e)
+            Toast.makeText(this, R.string.error_picker_unavailable, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /**
+     * Destaca o vídeo em reprodução no player principal para uma janela flutuante PiP,
+     * mantendo posição, loop e estado de reprodução.
+     */
+    private fun floatCurrentVideoToPip() {
+        val uri = currentVideoUri ?: return
+        val resumePos = exoPlayer?.currentPosition ?: 0L
+        val wasPlaying = exoPlayer?.isPlaying ?: true
+        val preferFfmpeg = (selectedEngine == PlaybackEngine.EXOPLAYER_FFMPEG)
+
+        if (isFullscreen) {
+            setFullscreen(false)
+        }
+
+        // Pausa o player principal para não duplicar áudio ao destacar para PiP
+        exoPlayer?.pause()
+
+        multiPipManager.addWindow(
+            uri = uri,
+            preferFfmpeg = preferFfmpeg,
+            startPositionMs = resumePos,
+            loopEnabled = isLoopEnabled,
+            playWhenReady = wasPlaying,
+            startMuted = false
+        )
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Toast.makeText(this, R.string.toast_pip_added, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updatePipCountUi(count: Int) {
+        val visible = if (count > 0) View.VISIBLE else View.GONE
+        val label = getString(R.string.close_all_pip, count)
+        btnEmptyCloseAllPip.visibility = visible
+        tvEmptyCloseAllPip.text = label
+        btnCloseAllPip.visibility = visible
+        tvCloseAllPip.text = label
+        if (count == 0 && exoPlayer == null) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -404,8 +511,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Inicia o servidor HTTP local em loopback (127.0.0.1) com suporte a HTTP Range (206)
-     * e abre a URL resultante no Chrome Custom Tabs (com fallback para navegador padrão).
+     * Abre o vídeo no motor do Google Chrome com prioridade para o caminho nativo mais rápido:
+     * 1. IntentDispatcher do Chrome (`content://` + FLAG_GRANT_READ_URI_PERMISSION) — ZERO servidor HTTP,
+     *    leitura direta pelo ContentUriDataSource do Chrome com seek instantâneo.
+     * 2. Fallback automático para Custom Tabs + LocalHttpVideoServer caso o Chrome não esteja instalado
+     *    ou recuse a URI direta.
      */
     private fun openInChromeCustomTabs(uri: Uri) {
         exoPlayer?.pause()
@@ -413,6 +523,11 @@ class MainActivity : ComponentActivity() {
             setFullscreen(false)
         }
 
+        if (tryLaunchChromeIntentDispatcher(uri)) {
+            return
+        }
+
+        // Fallback via Custom Tabs + ServerSocket local otimizado (1 MB pool + cache LRU 16 MB)
         serverScope.launch {
             val url = runCatching {
                 localVideoServer.serveUri(uri)
@@ -460,6 +575,70 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * Tenta despachar diretamente a URI content:// ao IntentDispatcher nativo do Google Chrome,
+     * reproduzindo o vídeo pelo leitor C++ direto do Chrome sem passar por HTTP/loopback.
+     */
+    private fun tryLaunchChromeIntentDispatcher(uri: Uri): Boolean {
+        if (!uri.scheme.equals("content", ignoreCase = true)) return false
+
+        val mimeType = resolveVideoMimeType(uri)
+        val baseIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mimeType)
+            // ClipData garante propagação da permissão temporária de leitura em todas as versões do Android
+            clipData = ClipData.newRawUri("", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addCategory(Intent.CATEGORY_DEFAULT)
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+
+        // Tenta primeiro o componente exato com.google.android.apps.chrome.IntentDispatcher
+        val explicitIntent = Intent(baseIntent).apply {
+            component = ComponentName(
+                CHROME_PACKAGE,
+                CHROME_INTENT_DISPATCHER
+            )
+        }
+        val canHandleExplicit = runCatching {
+            packageManager.resolveActivity(explicitIntent, 0) != null
+        }.getOrDefault(false)
+
+        val candidate = if (canHandleExplicit) {
+            explicitIntent
+        } else {
+            Intent(baseIntent).apply { setPackage(CHROME_PACKAGE) }
+        }
+
+        val resolved = runCatching {
+            packageManager.resolveActivity(candidate, 0) != null
+        }.getOrDefault(false)
+        if (!resolved) return false
+
+        return try {
+            runCatching {
+                grantUriPermission(CHROME_PACKAGE, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            Toast.makeText(this, R.string.toast_chrome_content, Toast.LENGTH_SHORT).show()
+            startActivity(candidate)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Chrome IntentDispatcher recusou a URI; usando fallback HTTP", e)
+            false
+        }
+    }
+
+    private fun resolveVideoMimeType(uri: Uri): String {
+        val type = runCatching { contentResolver.getType(uri) }.getOrNull()
+        if (!type.isNullOrBlank() && type != "application/octet-stream") {
+            return type
+        }
+        val extension = MimeTypeMap.getFileExtensionFromUrl(uri.toString())
+        val mapped = extension?.takeIf { it.isNotBlank() }?.let {
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.lowercase(Locale.ROOT))
+        }
+        return if (!mapped.isNullOrBlank()) mapped else "video/mp4"
     }
 
     private fun toggleLoop() {
@@ -599,6 +778,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "MediaDocPlayer"
+        private const val CHROME_PACKAGE = "com.android.chrome"
+        private const val CHROME_INTENT_DISPATCHER = "com.google.android.apps.chrome.IntentDispatcher"
     }
 }
 
