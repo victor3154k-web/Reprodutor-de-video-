@@ -42,7 +42,8 @@ internal class EmbeddedFileManagerController(
     private val onRequestOpenExternal: () -> Unit,
     private val onOpenVideo: (uri: Uri, detectedMimeType: String?, displayName: String) -> Unit,
     private val onOpenVideoInPip: (uri: Uri, detectedMimeType: String?, displayName: String) -> Unit,
-    private val onVisibilityChanged: (Boolean) -> Unit
+    private val onVisibilityChanged: (Boolean) -> Unit,
+    private val onOpenFolderQueue: ((items: List<PlaybackQueueManager.QueueItem>, startIndex: Int) -> Unit)? = null
 ) {
     private val tvTitle: TextView = rootView.findViewById(R.id.tvFmTitle)
     private val tvSubtitle: TextView = rootView.findViewById(R.id.tvFmSubtitle)
@@ -380,6 +381,26 @@ internal class EmbeddedFileManagerController(
         if (entry.isDirectory) {
             currentDirectory = entry.file
             reloadCurrentFolder()
+            return
+        }
+        val queueCallback = onOpenFolderQueue
+        val siblingVideos = allScannedEntries.filter { !it.isDirectory && it.detectedVideo != null }
+        if (queueCallback != null && siblingVideos.size > 1 && entry.detectedVideo != null) {
+            val startIdx = siblingVideos.indexOfFirst { it.uri == entry.uri }.coerceAtLeast(0)
+            val queueItems = siblingVideos.map {
+                PlaybackQueueManager.QueueItem(
+                    uri = it.uri,
+                    displayName = it.name,
+                    mimeType = it.detectedVideo?.mimeType,
+                    sourceFolder = currentDirectory.name
+                )
+            }
+            PlayerSheetsHelper.showFolderQueuePrompt(
+                activity = context,
+                folderVideoCount = queueItems.size,
+                onOnlyThis = { onOpenVideo(entry.uri, entry.detectedVideo.mimeType, entry.name) },
+                onPlayAsQueue = { queueCallback(queueItems, startIdx) }
+            )
             return
         }
         onOpenVideo(entry.uri, entry.detectedVideo?.mimeType, entry.name)

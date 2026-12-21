@@ -52,16 +52,19 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 /**
@@ -101,6 +104,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var btnSearchToggle: ImageButton
     private lateinit var btnViewModeToggle: ImageButton
     private lateinit var btnSortMenu: ImageButton
+    private lateinit var btnRefreshLibrary: ImageButton
     private lateinit var btnSettings: ImageButton
     private lateinit var searchBarContainer: LinearLayout
     private lateinit var etSearchVideos: EditText
@@ -108,6 +112,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var selectionBar: LinearLayout
     private lateinit var btnCancelSelection: ImageButton
     private lateinit var tvSelectionCount: TextView
+    private lateinit var btnSelectionQueue: TextView
     private lateinit var btnSelectionPip: TextView
     private lateinit var btnSelectionFav: ImageButton
     private lateinit var btnSelectVideo: LinearLayout
@@ -155,6 +160,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var tvPlayerPosition: TextView
     private lateinit var tvPlayerDuration: TextView
     private lateinit var playerSeekBar: SeekBar
+    private lateinit var chipPlayerQueue: TextView
     private lateinit var chipPlayerSpeed: TextView
     private lateinit var chipPlayerAb: TextView
     private lateinit var chipPlayerAspect: TextView
@@ -177,6 +183,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var localVideoServer: LocalHttpVideoServer
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val queueManager = PlaybackQueueManager()
+    private val externalSubtitlesByUri = mutableMapOf<String, MutableList<ExternalSubtitleHelper.SubtitleEntry>>()
+    private val activeSubtitleByUri = mutableMapOf<String, ExternalSubtitleHelper.SubtitleEntry>()
+    private var metadataJob: Job? = null
+    private var subtitleScanJob: Job? = null
 
     // Estado
     private var currentTab: MainTab = MainTab.VIDEOS
@@ -192,6 +203,7 @@ class MainActivity : ComponentActivity() {
     private var currentPlaybackSpeed: Float = 1.0f
     private var isLoopEnabled: Boolean = false
     private var exoPlayer: ExoPlayer? = null
+    private var currentDecoderMode: AdaptivePlaybackSupport.DecoderMode = AdaptivePlaybackSupport.DecoderMode.HARDWARE_FIRST
     private var pendingExternalManagerForPip: Boolean = false
     private var pendingEmbeddedManagerForPip: Boolean = false
     private var pendingOverlayAction: (() -> Unit)? = null
@@ -218,9 +230,15 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    private val pickSubtitleLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri == null) return@registerForActivityResult
+            handleManualSubtitlePicked(uri)
+        }
+
     private val legacyStoragePermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-            refreshLibrary()
+            refreshLibrary(force = true)
             fileManagerController.onPermissionUpdated()
         }
 
@@ -237,7 +255,7 @@ class MainActivity : ComponentActivity() {
 
     private val allFilesPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            refreshLibrary()
+            refreshLibrary(force = true)
             fileManagerController.onPermissionUpdated()
         }
 
@@ -265,6 +283,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            refreshLibrary(force = true)
             if (targetMultiPip) {
                 inspectAndOpenInMultiPip(uris)
             } else {
@@ -388,6 +407,7 @@ class MainActivity : ComponentActivity() {
         btnSearchToggle = findViewById(R.id.btnSearchToggle)
         btnViewModeToggle = findViewById(R.id.btnViewModeToggle)
         btnSortMenu = findViewById(R.id.btnSortMenu)
+        btnRefreshLibrary = findViewById(R.id.btnRefreshLibrary)
         btnSettings = findViewById(R.id.btnSettings)
         searchBarContainer = findViewById(R.id.searchBarContainer)
         etSearchVideos = findViewById(R.id.etSearchVideos)
@@ -395,6 +415,7 @@ class MainActivity : ComponentActivity() {
         selectionBar = findViewById(R.id.selectionBar)
         btnCancelSelection = findViewById(R.id.btnCancelSelection)
         tvSelectionCount = findViewById(R.id.tvSelectionCount)
+        btnSelectionQueue = findViewById(R.id.btnSelectionQueue)
         btnSelectionPip = findViewById(R.id.btnSelectionPip)
         btnSelectionFav = findViewById(R.id.btnSelectionFav)
         btnSelectVideo = findViewById(R.id.btnSelectVideo)
@@ -440,6 +461,7 @@ class MainActivity : ComponentActivity() {
         tvPlayerPosition = findViewById(R.id.tvPlayerPosition)
         tvPlayerDuration = findViewById(R.id.tvPlayerDuration)
         playerSeekBar = findViewById(R.id.playerSeekBar)
+        chipPlayerQueue = findViewById(R.id.chipPlayerQueue)
         chipPlayerSpeed = findViewById(R.id.chipPlayerSpeed)
         chipPlayerAb = findViewById(R.id.chipPlayerAb)
         chipPlayerAspect = findViewById(R.id.chipPlayerAspect)
@@ -508,7 +530,12 @@ class MainActivity : ComponentActivity() {
                     preferFfmpeg = prefs.enginePreference == PlaybackPrefsStore.EnginePreference.FFMPEG
                 )
             },
-            onVisibilityChanged = { }
+            onVisibilityChanged = { },
+            onOpenFolderQueue = { items, startIndex ->
+                val target = items.getOrNull(startIndex)
+                val resumePos = if (target != null) prefs.getSavedPosition(target.uri.toString()) else 0L
+                playQueue(items, startIndex = startIndex, startPositionMs = resumePos)
+            }
         )
         fileManagerController.setEmbeddedTabMode(true)
 
@@ -590,6 +617,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        btnRefreshLibrary.setOnClickListener { refreshLibrary(force = true) }
         btnSettings.setOnClickListener { openSettingsSheet() }
         btnFavSettings.setOnClickListener { openSettingsSheet() }
         btnExploreVideos.setOnClickListener { selectTab(MainTab.VIDEOS) }
@@ -599,6 +627,17 @@ class MainActivity : ComponentActivity() {
         }
 
         btnCancelSelection.setOnClickListener { clearSelection() }
+        btnSelectionQueue.setOnClickListener {
+            val selectedItems = visibleLibraryVideos.filter { selectedUris.contains(it.uri.toString()) }
+            clearSelection()
+            if (selectedItems.isNotEmpty()) {
+                val queueItems = selectedItems.map {
+                    PlaybackQueueManager.QueueItem(it.uri, it.displayName, it.mimeType, it.folderName)
+                }
+                val resumePos = prefs.getSavedPosition(queueItems.first().uri.toString())
+                playQueue(queueItems, startIndex = 0, startPositionMs = resumePos)
+            }
+        }
         btnSelectionPip.setOnClickListener {
             val selectedItems = visibleLibraryVideos.filter { selectedUris.contains(it.uri.toString()) }
             clearSelection()
@@ -631,6 +670,7 @@ class MainActivity : ComponentActivity() {
 
         // Controles do player
         btnPlayerBack.setOnClickListener { closePlayer() }
+        tvPlayerEngineBadge.setOnClickListener { openPlaybackInfoSheet() }
         btnPlayerPlayPause.setOnClickListener {
             val player = exoPlayer ?: return@setOnClickListener
             if (player.isPlaying) player.pause() else player.play()
@@ -642,6 +682,7 @@ class MainActivity : ComponentActivity() {
         btnFloatCurrentPip.setOnClickListener { floatCurrentVideoToPip() }
         btnPlayerMore.setOnClickListener { openPlayerMoreSheet() }
 
+        chipPlayerQueue.setOnClickListener { openQueueSheet() }
         chipPlayerSpeed.setOnClickListener { openSpeedSheet() }
         chipPlayerAb.setOnClickListener {
             val msg = playerGestureController.cycleAbRepeat()
@@ -650,9 +691,7 @@ class MainActivity : ComponentActivity() {
         }
         chipPlayerAspect.setOnClickListener { openAspectSheet() }
         chipPlayerRotate.setOnClickListener { openRotationSheet() }
-        chipPlayerSubtitles.setOnClickListener {
-            PlayerSheetsHelper.showTrackSelectionSheet(this, exoPlayer, C.TRACK_TYPE_TEXT)
-        }
+        chipPlayerSubtitles.setOnClickListener { openSubtitlesSheet() }
         chipPlayerAudio.setOnClickListener {
             PlayerSheetsHelper.showTrackSelectionSheet(this, exoPlayer, C.TRACK_TYPE_AUDIO)
         }
@@ -716,15 +755,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun refreshLibrary() {
+    private fun refreshLibrary(force: Boolean = false) {
         videosProgress.visibility = View.VISIBLE
         ioScope.launch {
-            val loaded = libraryRepository.loadVideos(hasAllFilesAccess())
+            val loaded = libraryRepository.loadVideos(hasAllFilesAccess(), force = force)
             withContext(Dispatchers.Main) {
                 videosProgress.visibility = View.GONE
                 allLibraryVideos = loaded
                 renderLibrary()
                 if (currentTab == MainTab.FAVORITES) renderFavoritesTab()
+            }
+            // Completa duração/resolução de vídeos detectados por assinatura binária em background
+            metadataJob?.cancel()
+            metadataJob = ioScope.launch {
+                val updates = libraryRepository.enrichMissingMetadata(loaded)
+                if (updates.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        allLibraryVideos = allLibraryVideos.map { item ->
+                            val meta = updates[item.uri.toString()] ?: return@map item
+                            item.copy(
+                                durationMs = if (meta.durationMs > 0L) meta.durationMs else item.durationMs,
+                                width = if (meta.width > 0) meta.width else item.width,
+                                height = if (meta.height > 0) meta.height else item.height
+                            )
+                        }
+                        renderLibrary()
+                    }
+                }
             }
         }
     }
@@ -783,14 +840,12 @@ class MainActivity : ComponentActivity() {
     private fun renderFavoritesTab() {
         val history = prefs.getHistory()
         val favUris = prefs.getFavorites()
-        val continueItems = history.filter {
-            it.lastPositionMs >= 3_000L && (it.durationMs <= 0L || it.lastPositionMs < it.durationMs - 4_000L)
-        }.take(10)
+        val continueItems = prefs.getContinueWatchingItems(limit = 10)
 
         val favItems = allLibraryVideos.filter { favUris.contains(it.uri.toString()) }
         val inflater = LayoutInflater.from(this)
 
-        // Continuar assistindo
+        // Continuar assistindo (valida existência das URIs em background para evitar falhas)
         continueWatchingContainer.removeAllViews()
         if (continueItems.isNotEmpty()) {
             sectionContinueWatching.visibility = View.VISIBLE
@@ -802,14 +857,35 @@ class MainActivity : ComponentActivity() {
                 val pb = card.findViewById<ProgressBar>(R.id.pbContinueProgress)
                 val tvTitle = card.findViewById<TextView>(R.id.tvContinueTitle)
                 val tvSub = card.findViewById<TextView>(R.id.tvContinueSubtitle)
+                val btnRestart = card.findViewById<ImageButton>(R.id.btnContinueRestart)
                 val uri = Uri.parse(entry.uriString)
+                val pct = PlaybackPrefsStore.computeProgressPercent(entry.lastPositionMs, entry.durationMs)
                 tvTitle.text = entry.displayName
                 tvTime.text = VideoLibraryRepository.formatDuration(entry.durationMs)
-                tvSub.text = getString(R.string.resume_badge_format, VideoLibraryRepository.formatDuration(entry.lastPositionMs))
-                pb.progress = if (entry.durationMs > 0L) {
-                    ((entry.lastPositionMs * 100L) / entry.durationMs).toInt().coerceIn(2, 100)
-                } else 0
+                tvSub.text = if (entry.durationMs > 0L) {
+                    getString(
+                        R.string.continue_progress_format,
+                        VideoLibraryRepository.formatDuration(entry.lastPositionMs),
+                        pct
+                    )
+                } else {
+                    getString(R.string.resume_badge_format, VideoLibraryRepository.formatDuration(entry.lastPositionMs))
+                }
+                pb.progress = pct.coerceIn(0, 100)
+
                 ioScope.launch {
+                    val accessible = libraryRepository.isUriAccessible(uri)
+                    if (!accessible) {
+                        withContext(Dispatchers.Main) {
+                            card.alpha = 0.55f
+                            tvSub.setText(R.string.continue_unavailable)
+                            btnRestart.isEnabled = false
+                            card.setOnClickListener {
+                                Toast.makeText(this@MainActivity, R.string.continue_unavailable, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        return@launch
+                    }
                     val bmp = libraryRepository.loadThumbnail(uri, 320, 180)
                     if (bmp != null) {
                         withContext(Dispatchers.Main) {
@@ -820,6 +896,11 @@ class MainActivity : ComponentActivity() {
                 }
                 card.setOnClickListener {
                     playVideo(uri, entry.displayName, entry.mimeType, startPositionMs = entry.lastPositionMs)
+                }
+                btnRestart.setOnClickListener {
+                    prefs.resetPosition(entry.uriString)
+                    Toast.makeText(this, R.string.continue_restart_toast, Toast.LENGTH_SHORT).show()
+                    playVideo(uri, entry.displayName, entry.mimeType, startPositionMs = 0L)
                 }
                 continueWatchingContainer.addView(card)
             }
@@ -1050,20 +1131,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun playVideo(
-        uri: Uri,
-        displayName: String,
-        mimeType: String? = null,
+    private fun playQueue(
+        items: List<PlaybackQueueManager.QueueItem>,
+        startIndex: Int = 0,
         startPositionMs: Long = 0L,
         engineOverride: PlaybackPrefsStore.EnginePreference? = null
     ) {
-        currentVideoUri = uri
-        currentVideoName = displayName.ifBlank { displayNameFromUri(uri) }
-        currentVideoMimeType = mimeType
+        val current = queueManager.replace(items, startIndex) ?: return
+        currentVideoUri = current.uri
+        currentVideoName = current.displayName.ifBlank { displayNameFromUri(current.uri) }
+        currentVideoMimeType = current.mimeType
 
         val engine = engineOverride ?: prefs.enginePreference
         if (engine == PlaybackPrefsStore.EnginePreference.CHROME) {
-            openInChromeCustomTabs(uri)
+            if (queueManager.hasQueue()) {
+                Toast.makeText(this, R.string.queue_chrome_unsupported, Toast.LENGTH_LONG).show()
+            }
+            openInChromeCustomTabs(current.uri)
             return
         }
 
@@ -1073,25 +1157,76 @@ class MainActivity : ComponentActivity() {
             else -> AdaptivePlaybackSupport.DecoderMode.HARDWARE_FIRST
         }
 
+        discoverMatchingSubtitlesAsync(current.uri)
         startExoPlayer(
-            uri = uri,
+            startIndex = queueManager.currentIndex,
             startPositionMs = startPositionMs,
             playWhenReady = true,
-            mimeType = mimeType,
             overrideMode = initialDecoderMode,
             notifiedFallback = false
         )
     }
 
+    private fun playVideo(
+        uri: Uri,
+        displayName: String,
+        mimeType: String? = null,
+        startPositionMs: Long = 0L,
+        engineOverride: PlaybackPrefsStore.EnginePreference? = null
+    ) {
+        val existingIdx = queueManager.indexOfUri(uri)
+        if (existingIdx >= 0 && queueManager.hasQueue()) {
+            queueManager.selectIndex(existingIdx)
+            val engine = engineOverride ?: prefs.enginePreference
+            currentVideoUri = uri
+            currentVideoName = displayName.ifBlank { displayNameFromUri(uri) }
+            currentVideoMimeType = mimeType
+            if (engine == PlaybackPrefsStore.EnginePreference.CHROME) {
+                Toast.makeText(this, R.string.queue_chrome_unsupported, Toast.LENGTH_LONG).show()
+                openInChromeCustomTabs(uri)
+                return
+            }
+            val initialDecoderMode = when (engine) {
+                PlaybackPrefsStore.EnginePreference.FFMPEG -> AdaptivePlaybackSupport.DecoderMode.FFMPEG_PREFERRED
+                PlaybackPrefsStore.EnginePreference.SOFTWARE -> AdaptivePlaybackSupport.DecoderMode.SOFTWARE_FALLBACK
+                else -> AdaptivePlaybackSupport.DecoderMode.HARDWARE_FIRST
+            }
+            discoverMatchingSubtitlesAsync(uri)
+            startExoPlayer(
+                startIndex = existingIdx,
+                startPositionMs = startPositionMs,
+                playWhenReady = true,
+                overrideMode = initialDecoderMode,
+                notifiedFallback = false
+            )
+            return
+        }
+
+        val item = PlaybackQueueManager.QueueItem(uri, displayName.ifBlank { displayNameFromUri(uri) }, mimeType)
+        playQueue(listOf(item), startIndex = 0, startPositionMs = startPositionMs, engineOverride = engineOverride)
+    }
+
     @OptIn(UnstableApi::class)
     private fun startExoPlayer(
-        uri: Uri,
+        startIndex: Int,
         startPositionMs: Long,
         playWhenReady: Boolean,
-        mimeType: String?,
         overrideMode: AdaptivePlaybackSupport.DecoderMode,
         notifiedFallback: Boolean
     ) {
+        val current = queueManager.selectIndex(startIndex) ?: return
+        currentVideoUri = current.uri
+        currentVideoName = current.displayName.ifBlank { displayNameFromUri(current.uri) }
+        currentVideoMimeType = current.mimeType
+        currentDecoderMode = overrideMode
+
+        PlaybackDiagnostics.clearError()
+        PlaybackDiagnostics.onSessionStarted(
+            fileName = currentVideoName,
+            mimeType = currentVideoMimeType,
+            decoderMode = overrideMode.name
+        )
+
         releasePlayer()
 
         isPlayerOpen = true
@@ -1101,13 +1236,13 @@ class MainActivity : ComponentActivity() {
         applySystemBarsAppearance(darkPlayer = true)
         tvPlayerVideoTitle.text = currentVideoName
         updatePlayerEngineBadge()
+        updateQueueChipUi()
         playerView.resizeMode = currentResizeMode
         updateLoopIconUi()
         playerGestureController.resetAbRepeat()
 
-        val mediaItem = MediaItem.Builder().setUri(uri).apply {
-            if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
-        }.build()
+        val subtitleMap = buildActiveSubtitleConfigsMap()
+        val mediaItems = queueManager.toMediaItems(subtitleMap)
 
         val player = AdaptivePlaybackSupport.buildExoPlayer(
             context = this,
@@ -1116,38 +1251,92 @@ class MainActivity : ComponentActivity() {
         ).apply {
             repeatMode = if (isLoopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             setPlaybackSpeed(currentPlaybackSpeed)
-            setMediaItem(mediaItem)
-            if (startPositionMs > 0L) seekTo(startPositionMs)
+            setMediaItems(mediaItems, startIndex.coerceIn(0, mediaItems.lastIndex), startPositionMs.coerceAtLeast(0L))
             addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     playerGestureController.updatePlayPauseIcon(isPlaying)
                     if (isPlaying) playerGestureController.scheduleAutoHide()
                 }
 
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    val idx = currentMediaItemIndex
+                    val prevUri = currentVideoUri
+                    if (prevUri != null && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                        prefs.upsertHistory(
+                            PlaybackPrefsStore.HistoryEntry(
+                                uriString = prevUri.toString(),
+                                displayName = currentVideoName,
+                                mimeType = currentVideoMimeType,
+                                durationMs = 0L,
+                                sizeBytes = allLibraryVideos.firstOrNull { it.uri == prevUri }?.sizeBytes ?: -1L,
+                                lastPositionMs = 0L,
+                                lastPlayedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    queueManager.syncCurrentIndex(idx)
+                    queueManager.currentItem()?.let { nextItem ->
+                        currentVideoUri = nextItem.uri
+                        currentVideoName = nextItem.displayName
+                        currentVideoMimeType = nextItem.mimeType
+                        tvPlayerVideoTitle.text = currentVideoName
+                        updateQueueChipUi()
+                        discoverMatchingSubtitlesAsync(nextItem.uri)
+                    }
+                }
+
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    PlaybackDiagnostics.onResolutionChanged(videoSize.width, videoSize.height)
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
-                    if (AdaptivePlaybackSupport.isRecoverableDecoderError(error)) {
+                    val recoverable = AdaptivePlaybackSupport.isRecoverableDecoderError(error)
+                    if (recoverable) {
                         val nextMode = AdaptivePlaybackSupport.nextFallbackMode(overrideMode)
                         if (nextMode != null) {
                             val resumePos = currentPosition.coerceAtLeast(0L)
                             val shouldPlay = this@apply.playWhenReady
+                            PlaybackDiagnostics.recordFallback(
+                                fromMode = overrideMode.name,
+                                toMode = nextMode.name,
+                                reasonCode = error.errorCodeName
+                            )
                             if (!notifiedFallback) {
                                 Toast.makeText(this@MainActivity, R.string.toast_sw_fallback_auto, Toast.LENGTH_SHORT).show()
                             }
                             startExoPlayer(
-                                uri = uri,
+                                startIndex = currentMediaItemIndex,
                                 startPositionMs = resumePos,
                                 playWhenReady = shouldPlay,
-                                mimeType = mimeType,
                                 overrideMode = nextMode,
                                 notifiedFallback = true
                             )
                             return
                         }
                     }
-                    val message = if (AdaptivePlaybackSupport.isRecoverableDecoderError(error)) {
+                    val explanation = when {
+                        recoverable -> getString(R.string.diag_err_decoder_limit)
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
+                            error.errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION ||
+                            error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ->
+                            getString(R.string.diag_err_io)
+                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
+                            getString(R.string.diag_err_format)
+                        else -> getString(R.string.diag_err_generic)
+                    }
+                    val res = videoSize.takeIf { it.width > 0 && it.height > 0 }?.let { "${it.width}x${it.height}" }
+                    PlaybackDiagnostics.recordError(
+                        errorCodeName = error.errorCodeName,
+                        userExplanation = explanation,
+                        mimeType = currentVideoMimeType,
+                        resolution = res,
+                        decoderMode = overrideMode.name
+                    )
+                    val message = if (recoverable) {
                         getString(R.string.error_codec_exhausted)
                     } else {
-                        getString(R.string.error_playback_failed, error.localizedMessage ?: error.errorCodeName)
+                        explanation
                     }
                     Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
                 }
@@ -1198,16 +1387,177 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stepPlaylist(delta: Int) {
+        if (prefs.enginePreference == PlaybackPrefsStore.EnginePreference.CHROME) {
+            Toast.makeText(this, R.string.queue_chrome_unsupported, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val player = exoPlayer
+        if (queueManager.hasQueue() && player != null) {
+            val targetItem = queueManager.moveRelative(delta, wrapAround = true) ?: return
+            saveCurrentPlaybackPosition()
+            player.seekToDefaultPosition(queueManager.currentIndex)
+            player.play()
+            currentVideoUri = targetItem.uri
+            currentVideoName = targetItem.displayName
+            currentVideoMimeType = targetItem.mimeType
+            tvPlayerVideoTitle.text = currentVideoName
+            updateQueueChipUi()
+            return
+        }
         val list = visibleLibraryVideos.ifEmpty { allLibraryVideos }
         if (list.isEmpty()) return
-        val currentIdx = list.indexOfFirst { it.uri == currentVideoUri }
-        val nextIdx = when {
-            currentIdx < 0 -> 0
-            else -> (currentIdx + delta + list.size) % list.size
-        }
+        val queueItems = list.map { PlaybackQueueManager.QueueItem(it.uri, it.displayName, it.mimeType, it.folderName) }
+        val currentIdx = queueItems.indexOfFirst { it.uri == currentVideoUri }
+        val nextIdx = if (currentIdx < 0) 0 else (currentIdx + delta + queueItems.size) % queueItems.size
         saveCurrentPlaybackPosition()
-        val next = list[nextIdx]
-        playVideo(next.uri, next.displayName, next.mimeType, startPositionMs = 0L)
+        playQueue(queueItems, startIndex = nextIdx, startPositionMs = 0L)
+    }
+
+    private fun updateQueueChipUi() {
+        chipPlayerQueue.text = if (queueManager.hasQueue()) {
+            getString(
+                R.string.queue_chip_count,
+                (queueManager.currentIndex + 1).coerceIn(1, queueManager.size()),
+                queueManager.size()
+            )
+        } else {
+            getString(R.string.queue_chip_label)
+        }
+    }
+
+    private fun openQueueSheet() {
+        PlayerSheetsHelper.showQueueSheet(
+            activity = this,
+            queue = queueManager.snapshot(),
+            currentIndex = queueManager.currentIndex,
+            onSelectIndex = { idx ->
+                val player = exoPlayer
+                val item = queueManager.selectIndex(idx) ?: return@showQueueSheet
+                saveCurrentPlaybackPosition()
+                if (player != null && prefs.enginePreference != PlaybackPrefsStore.EnginePreference.CHROME) {
+                    player.seekToDefaultPosition(idx)
+                    player.play()
+                    currentVideoUri = item.uri
+                    currentVideoName = item.displayName
+                    currentVideoMimeType = item.mimeType
+                    tvPlayerVideoTitle.text = currentVideoName
+                    updateQueueChipUi()
+                } else {
+                    playQueue(queueManager.snapshot(), startIndex = idx, startPositionMs = 0L)
+                }
+            }
+        )
+    }
+
+    private fun openSubtitlesSheet() {
+        if (prefs.enginePreference == PlaybackPrefsStore.EnginePreference.CHROME) {
+            Toast.makeText(this, R.string.subtitles_chrome_unsupported, Toast.LENGTH_LONG).show()
+            return
+        }
+        val uriKey = currentVideoUri?.toString().orEmpty()
+        val extras = externalSubtitlesByUri[uriKey].orEmpty()
+        PlayerSheetsHelper.showSubtitlesSheet(
+            activity = this,
+            player = exoPlayer,
+            externalSubtitles = extras,
+            onAddExternalClick = {
+                try {
+                    pickSubtitleLauncher.launch(arrayOf("*/*"))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(this, R.string.error_external_manager_unavailable, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onSelectExternalSubtitle = { entry -> applyExternalSubtitle(entry) }
+        )
+    }
+
+    private fun handleManualSubtitlePicked(uri: Uri) {
+        val videoUri = currentVideoUri ?: return
+        runCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val entry = runCatching {
+            ExternalSubtitleHelper.buildEntryFromUri(contentResolver, uri, currentVideoName)
+        }.getOrElse {
+            Toast.makeText(this, R.string.subtitles_read_error, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (entry == null) {
+            Toast.makeText(this, R.string.subtitles_invalid_format, Toast.LENGTH_LONG).show()
+            return
+        }
+        val list = externalSubtitlesByUri.getOrPut(videoUri.toString()) { mutableListOf() }
+        if (list.none { it.uri == entry.uri }) list.add(0, entry)
+        applyExternalSubtitle(entry)
+    }
+
+    private fun applyExternalSubtitle(entry: ExternalSubtitleHelper.SubtitleEntry) {
+        val videoUri = currentVideoUri ?: return
+        if (prefs.enginePreference == PlaybackPrefsStore.EnginePreference.CHROME) {
+            Toast.makeText(this, R.string.subtitles_chrome_unsupported, Toast.LENGTH_LONG).show()
+            return
+        }
+        activeSubtitleByUri[videoUri.toString()] = entry
+        if (entry.isSsaOrAss) {
+            Toast.makeText(this, R.string.subtitles_ssa_notice, Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(this, getString(R.string.subtitles_added_toast, entry.displayName), Toast.LENGTH_SHORT).show()
+        }
+
+        val player = exoPlayer
+        if (player != null) {
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            val shouldPlay = player.playWhenReady
+            startExoPlayer(
+                startIndex = queueManager.currentIndex.coerceAtLeast(0),
+                startPositionMs = pos,
+                playWhenReady = shouldPlay,
+                overrideMode = currentDecoderMode,
+                notifiedFallback = true
+            )
+            exoPlayer?.let { rebuilt ->
+                rebuilt.trackSelectionParameters = rebuilt.trackSelectionParameters
+                    .buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+            }
+        }
+    }
+
+    private fun discoverMatchingSubtitlesAsync(videoUri: Uri) {
+        subtitleScanJob?.cancel()
+        if (!videoUri.scheme.equals("file", ignoreCase = true) || videoUri.path.isNullOrBlank()) return
+        val file = File(videoUri.path!!)
+        subtitleScanJob = ioScope.launch {
+            val found = ExternalSubtitleHelper.findMatchingSubtitleFiles(file)
+            if (found.isEmpty()) return@launch
+            withContext(Dispatchers.Main) {
+                val list = externalSubtitlesByUri.getOrPut(videoUri.toString()) { mutableListOf() }
+                found.forEach { entry ->
+                    if (list.none { it.uri == entry.uri }) list.add(entry)
+                }
+            }
+        }
+    }
+
+    private fun buildActiveSubtitleConfigsMap(): Map<String, List<MediaItem.SubtitleConfiguration>> {
+        val result = mutableMapOf<String, List<MediaItem.SubtitleConfiguration>>()
+        activeSubtitleByUri.forEach { (videoKey, subEntry) ->
+            result[videoKey] = listOf(ExternalSubtitleHelper.toMedia3Configuration(subEntry, selectAsDefault = true))
+        }
+        return result
+    }
+
+    private fun openPlaybackInfoSheet() {
+        val uri = currentVideoUri ?: return
+        PlayerSheetsHelper.showVideoInfoSheet(
+            activity = this,
+            uri = uri,
+            displayName = currentVideoName,
+            mimeType = currentVideoMimeType,
+            player = exoPlayer,
+            engineLabel = PlayerSheetsHelper.engineShortLabel(this, prefs.enginePreference)
+        )
     }
 
     private fun toggleLoop() {
@@ -1291,10 +1641,11 @@ class MainActivity : ComponentActivity() {
         PlayerSheetsHelper.showPlayerMoreSheet(
             activity = this,
             prefs = prefs,
+            onQueue = { openQueueSheet() },
             onSpeed = { openSpeedSheet() },
             onAspect = { openAspectSheet() },
             onRotation = { openRotationSheet() },
-            onSubtitles = { PlayerSheetsHelper.showTrackSelectionSheet(this, exoPlayer, C.TRACK_TYPE_TEXT) },
+            onSubtitles = { openSubtitlesSheet() },
             onAudio = { PlayerSheetsHelper.showTrackSelectionSheet(this, exoPlayer, C.TRACK_TYPE_AUDIO) },
             onLoop = {
                 PlayerSheetsHelper.showLoopSheet(
@@ -1326,17 +1677,7 @@ class MainActivity : ComponentActivity() {
                     playVideo(uri, currentVideoName, currentVideoMimeType, startPositionMs = pos, engineOverride = engine)
                 }
             },
-            onInfo = {
-                val uri = currentVideoUri ?: return@showPlayerMoreSheet
-                PlayerSheetsHelper.showVideoInfoSheet(
-                    activity = this,
-                    uri = uri,
-                    displayName = currentVideoName,
-                    mimeType = currentVideoMimeType,
-                    player = exoPlayer,
-                    engineLabel = PlayerSheetsHelper.engineShortLabel(this, prefs.enginePreference)
-                )
-            }
+            onInfo = { openPlaybackInfoSheet() }
         )
     }
 

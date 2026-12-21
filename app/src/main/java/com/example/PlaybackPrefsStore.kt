@@ -126,15 +126,38 @@ internal class PlaybackPrefsStore(context: Context) {
     fun getSavedPosition(uriString: String): Long {
         if (!resumeEnabled) return 0L
         val entry = getHistory().firstOrNull { it.uriString == uriString } ?: return 0L
-        if (entry.lastPositionMs < 3_000L) return 0L
-        if (entry.durationMs > 0L && entry.lastPositionMs >= entry.durationMs - 4_000L) return 0L
-        return entry.lastPositionMs
+        return if (isEligibleForContinueWatching(entry)) entry.lastPositionMs else 0L
+    }
+
+    fun getContinueWatchingItems(limit: Int = 10): List<HistoryEntry> {
+        if (!resumeEnabled) return emptyList()
+        return getHistory()
+            .filter { isEligibleForContinueWatching(it) }
+            .take(limit)
+    }
+
+    fun resetPosition(uriString: String) {
+        val current = getHistory().toMutableList()
+        val idx = current.indexOfFirst { it.uriString == uriString }
+        if (idx < 0) return
+        val existing = current[idx]
+        current[idx] = existing.copy(lastPositionMs = 0L)
+        saveHistoryList(current)
+    }
+
+    fun removeHistoryEntry(uriString: String) {
+        val filtered = getHistory().filterNot { it.uriString == uriString }
+        saveHistoryList(filtered)
     }
 
     fun upsertHistory(entry: HistoryEntry) {
         val current = getHistory().filterNot { it.uriString == entry.uriString }.toMutableList()
         current.add(0, entry)
-        val trimmed = current.take(MAX_HISTORY_ITEMS)
+        saveHistoryList(current.take(MAX_HISTORY_ITEMS))
+    }
+
+    private fun saveHistoryList(items: List<HistoryEntry>) {
+        val trimmed = items.take(MAX_HISTORY_ITEMS)
         val array = JSONArray()
         trimmed.forEach { item ->
             array.put(
@@ -167,6 +190,28 @@ internal class PlaybackPrefsStore(context: Context) {
         private const val KEY_OVERLAY_PROMPT_SHOWN = "overlay_prompt_shown"
         private const val KEY_FAVORITES = "favorite_uris"
         private const val KEY_HISTORY = "playback_history_json"
-        private const val MAX_HISTORY_ITEMS = 40
+        const val MAX_HISTORY_ITEMS = 40
+        const val MIN_RESUME_POSITION_MS = 3_000L
+        const val END_MARGIN_MS = 4_000L
+        const val MAX_CONTINUE_PERCENT = 95
+
+        /**
+         * Descarta vídeos com progresso insignificante (< 3s) ou praticamente concluídos
+         * (>= 95% ou nos últimos 4s).
+         */
+        fun isEligibleForContinueWatching(entry: HistoryEntry): Boolean {
+            if (entry.lastPositionMs < MIN_RESUME_POSITION_MS) return false
+            if (entry.durationMs > 0L) {
+                if (entry.lastPositionMs >= entry.durationMs - END_MARGIN_MS) return false
+                val pct = computeProgressPercent(entry.lastPositionMs, entry.durationMs)
+                if (pct >= MAX_CONTINUE_PERCENT) return false
+            }
+            return true
+        }
+
+        fun computeProgressPercent(positionMs: Long, durationMs: Long): Int {
+            if (durationMs <= 0L || positionMs <= 0L) return 0
+            return ((positionMs * 100L) / durationMs).toInt().coerceIn(0, 100)
+        }
     }
 }

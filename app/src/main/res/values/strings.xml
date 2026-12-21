@@ -297,6 +297,55 @@
     <string name="source_external_desc_multi">Selecionar um ou vários arquivos em outro gerenciador.</string>
     <string name="cd_chooser_close">Fechar seletor de origem</string>
     <string name="cd_source_gallery">Abrir vídeos pela galeria do dispositivo</string>
+    <!-- Fila de reprodução -->
+    <string name="sheet_queue_title">Fila de reprodução</string>
+    <string name="queue_subtitle_format">%1$d / %2$d vídeos</string>
+    <string name="queue_empty">Nenhum vídeo na fila atual.</string>
+    <string name="queue_chip_label">Fila</string>
+    <string name="queue_chip_count">Fila (%1$d/%2$d)</string>
+    <string name="queue_folder_prompt_title">Reproduzir pasta</string>
+    <string name="queue_folder_prompt_desc">Esta pasta tem %1$d vídeos. Como deseja reproduzir?</string>
+    <string name="queue_folder_only_this">Somente este vídeo</string>
+    <string name="queue_folder_as_queue">Continuar com os vídeos da pasta (%1$d)</string>
+    <string name="queue_chrome_unsupported">O motor Chrome não suporta fila automática; reproduzindo apenas o vídeo atual.</string>
+    <string name="queue_selection_action">Fila</string>
+    <string name="cd_player_queue">Abrir fila de reprodução</string>
+    <string name="cd_selection_queue">Reproduzir selecionados em fila</string>
+    <string name="cd_refresh_library">Atualizar biblioteca de vídeos</string>
+
+    <!-- Legendas externas -->
+    <string name="subtitles_add_external">Adicionar legenda (.srt, .vtt, .ass)</string>
+    <string name="subtitles_add_external_desc">Selecionar arquivo pelo seletor de documentos do Android.</string>
+    <string name="subtitles_section_embedded">Faixas do vídeo</string>
+    <string name="subtitles_section_external">Legendas externas</string>
+    <string name="subtitles_auto_badge">Encontrada na pasta</string>
+    <string name="subtitles_external_badge">Externa</string>
+    <string name="subtitles_added_toast">Legenda adicionada: %1$s</string>
+    <string name="subtitles_invalid_format">Formato de legenda não suportado. Use .srt, .vtt, .ass ou .ssa.</string>
+    <string name="subtitles_chrome_unsupported">O motor Chrome não suporta legendas externas; mantenha o vídeo no motor automático para usá-las.</string>
+    <string name="subtitles_ssa_notice">Formato ASS/SSA carregado; estilos avançados podem ser simplificados por este motor.</string>
+    <string name="subtitles_read_error">Não foi possível ler a legenda selecionada.</string>
+
+    <!-- Continuar assistindo -->
+    <string name="continue_progress_format">De %1$s · %2$d%%</string>
+    <string name="continue_restart_toast">Reiniciando do início…</string>
+    <string name="cd_continue_restart">Reiniciar vídeo do começo</string>
+    <string name="continue_unavailable">Arquivo indisponível ou removido</string>
+
+    <!-- Diagnóstico de reprodução -->
+    <string name="sheet_playback_info_title">Informações da reprodução</string>
+    <string name="diag_section_fallbacks">Trocas de motor / decoder</string>
+    <string name="diag_section_last_error">Último erro</string>
+    <string name="diag_no_fallbacks">Nenhuma troca automática registrada nesta sessão.</string>
+    <string name="diag_copy_details">Copiar detalhes técnicos</string>
+    <string name="diag_copy_details_desc">Sem caminhos privados, e-mails ou conteúdo do vídeo.</string>
+    <string name="diag_copied_toast">Detalhes técnicos copiados.</string>
+    <string name="diag_err_decoder_limit">O aparelho atingiu o limite de decodificação de hardware para esta resolução ou taxa de quadros.</string>
+    <string name="diag_err_io">Não foi possível ler o arquivo de vídeo. Verifique se ele ainda existe e se a permissão está ativa.</string>
+    <string name="diag_err_format">O formato ou codec deste vídeo não é totalmente compatível com o motor atual.</string>
+    <string name="diag_err_generic">Ocorreu um problema durante a reprodução deste vídeo.</string>
+    <string name="diag_decoder_mode_label">Decoder ativo</string>
+
     <string name="close">Fechar</string>
     <string name="cancel">Cancelar</string>
     <string name="ok">OK</string>
