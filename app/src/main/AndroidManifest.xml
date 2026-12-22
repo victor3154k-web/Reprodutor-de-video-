@@ -11,6 +11,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Permissões normais para desbloqueio biométrico na abertura do app (Segurança dobrada) -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission
+        android:name="android.permission.USE_FINGERPRINT"
+        android:maxSdkVersion="28" />
+
     <!-- Necessário para o gerenciador de arquivos embutido navegar em todas as pastas do celular -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"

@@ -2,7 +2,7 @@
 
 Reprodutor de vídeo Android (Kotlin + Views/XML, compatível com **Android 7.0 / API 24+**) com estética inspirada no **Samsung One UI 6/7**, suporte a múltiplos motores de reprodução, **Multi-PiP** em segundo plano, detecção binária de vídeos por *magic bytes*, fila persistente, legendas externas e controles de mídia na notificação e na tela bloqueada.
 
-Versão atual: **`1.0.alpha.13`** (`versionCode = 13`).
+Versão atual: **`1.0.alpha.14`** (`versionCode = 14`).
 
 ---
 
@@ -42,6 +42,12 @@ Versão atual: **`1.0.alpha.13`** (`versionCode = 13`).
   - Painel de informações e diagnóstico compartilhável com nomes sanitizados (sem caminhos privados, e-mails ou conteúdo).
 - **Multi-PiP**:
   - Múltiplas janelas flutuantes redimensionáveis sobre outros apps em segundo plano.
+- **Segurança dobrada (apenas na abertura do app)**:
+  - Botão **“Segurança dobrada”** na faixa rápida da aba *Vídeos* e em *Configurações*.
+  - Permite combinar 1, 2 ou os 3 métodos: **Números e letras** (senha alfanumérica, mín. 4 caracteres), **Biometria** (prompt nativo do sistema) e **Padrão** (grade 3×3, mín. 4 pontos com preenchimento automático de pontos intermediários colineares).
+  - Bloqueio exclusivo na abertura fria do app: não bloqueia novamente ao girar a tela, alternar de aplicativo ou voltar de seletores/Chrome/Configurações.
+  - Credenciais salvas apenas localmente como hash PBKDF2 com salt aleatório de 16 bytes (nunca em texto puro), comparação em tempo constante, exclusão automática do backup em nuvem/transferência (`mediadoc_security_prefs.xml`), proteção contra captura de tela (`FLAG_SECURE`) durante desbloqueio/cadastro e pausa progressiva (30s até 5 min) após 5 tentativas incorretas consecutivas.
+  - Bloqueia bypass pelo botão Voltar e retém intents externas, restauração de fila e pedidos de sobreposição até o desbloqueio completo.
 
 ---
 
@@ -83,6 +89,7 @@ export KEY_PASSWORD=...
 | `POST_NOTIFICATIONS` (Android 13+) | Exibir notificações de controle do player principal e do Multi-PiP. | — |
 | `MANAGE_EXTERNAL_STORAGE` (Android 11+) | Permitir que o gerenciador de arquivos embutido navegue em todas as pastas (incluindo `Android/media`) e identifique vídeos por *magic bytes* mesmo sem extensão `.mp4`. | **Seletor nativo (SAF / Photo Picker)** já disponível via *Abrir arquivo* / *Galeria*, sem exigir acesso amplo. |
 | `READ_EXTERNAL_STORAGE` (`maxSdkVersion="29"`) | Leitura de mídia no Android 7–10. | Photo Picker / `ACTION_OPEN_DOCUMENT`. |
+| `USE_BIOMETRIC` / `USE_FINGERPRINT` (`maxSdkVersion="28"`) | Autenticação biométrica opcional na abertura do app quando ativada na **Segurança dobrada**. | Senha alfanumérica ou padrão 3×3. |
 
 > **Observação para publicação**: o uso de `MANAGE_EXTERNAL_STORAGE` requer justificativa e aprovação na Google Play caso o app seja distribuído pela loja; para usuários que não concederem a permissão, o fluxo via SAF/Photo Picker permanece totalmente funcional.
 

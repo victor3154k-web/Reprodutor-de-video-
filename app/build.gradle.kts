@@ -16,9 +16,9 @@ android {
     applicationId = "com.aistudio.mediadocplayer.qxrtvm"
     minSdk = 24
     targetSdk = 37
-    // Incrementar versionCode e o sufixo alpha (ex.: 1.0.alpha.13) a cada mudança no app.
-    versionCode = 13
-    versionName = "1.0.alpha.13"
+    // Incrementar versionCode e o sufixo alpha (ex.: 1.0.alpha.14) a cada mudança no app.
+    versionCode = 14
+    versionName = "1.0.alpha.14"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

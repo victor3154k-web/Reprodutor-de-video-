@@ -144,11 +144,14 @@ internal object PlayerSheetsHelper {
         hasOverlayAccess: Boolean,
         hasNotifAccess: Boolean,
         pipCount: Int,
+        doubleSecurityActive: Boolean,
+        doubleSecuritySubtitle: String,
         onEngineChanged: (PlaybackPrefsStore.EnginePreference) -> Unit,
         onRequestStorage: () -> Unit,
         onRequestOverlay: () -> Unit,
         onRequestNotifications: () -> Unit,
-        onOpenHistory: () -> Unit
+        onOpenHistory: () -> Unit,
+        onOpenDoubleSecurity: () -> Unit
     ) {
         val engineLabel = engineShortLabel(activity, prefs.enginePreference)
         val sheet = OneUiBottomSheet(activity, activity.getString(R.string.settings_title))
@@ -211,6 +214,16 @@ internal object PlayerSheetsHelper {
                 onClick = onRequestNotifications
             )
         }
+
+        sheet.addSectionHeader(activity.getString(R.string.security_section_header))
+        sheet.addOption(
+            title = activity.getString(R.string.double_security_title),
+            subtitle = doubleSecuritySubtitle,
+            iconRes = R.drawable.ic_shield_lock,
+            selected = doubleSecurityActive,
+            valueText = if (doubleSecurityActive) activity.getString(R.string.security_badge_on) else null,
+            onClick = onOpenDoubleSecurity
+        )
 
         sheet.addSectionHeader(activity.getString(R.string.settings_section_advanced))
         sheet.addToggleOption(

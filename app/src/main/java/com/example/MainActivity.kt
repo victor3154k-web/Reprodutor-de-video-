@@ -125,6 +125,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var btnEmptyCloseAllPip: LinearLayout
     private lateinit var tvEmptyCloseAllPip: TextView
     private lateinit var btnAllFilesHintBanner: LinearLayout
+    private lateinit var btnDoubleSecurity: LinearLayout
+    private lateinit var ivDoubleSecurityIcon: ImageView
+    private lateinit var tvDoubleSecurityLabel: TextView
+    private lateinit var securityLockOverlay: View
     private lateinit var videosProgress: ProgressBar
     private lateinit var videosGridView: GridView
     private lateinit var videosEmptyState: LinearLayout
@@ -192,6 +196,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var playerGestureController: PlayerGestureController
     private lateinit var multiPipManager: MultiPipManager
     private lateinit var localVideoServer: LocalHttpVideoServer
+    private lateinit var securityStore: DoubleSecurityStore
+    private lateinit var securityLockController: DoubleSecurityUiHelper.SecurityLockController
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queueManager = PlaybackQueueManager()
@@ -208,6 +214,8 @@ class MainActivity : ComponentActivity() {
     private var searchQuery: String = ""
     private var isHistoryOpen: Boolean = false
     private var lastKnownAllFilesAccess: Boolean = false
+    private var isSessionUnlocked: Boolean = false
+    private var pendingLaunchIntent: Intent? = null
     private var isPlayerOpen: Boolean = false
     private var currentVideoUri: Uri? = null
     private var currentVideoName: String = ""
@@ -308,6 +316,7 @@ class MainActivity : ComponentActivity() {
     private val backPressedCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             when {
+                ::securityLockController.isInitialized && securityLockController.isShowing() -> finish()
                 isPlayerOpen -> closePlayer()
                 isHistoryOpen -> closeHistoryScreen()
                 selectedUris.isNotEmpty() -> clearSelection()
@@ -329,6 +338,7 @@ class MainActivity : ComponentActivity() {
         setContentView(R.layout.activity_main)
 
         prefs = PlaybackPrefsStore(this)
+        securityStore = DoubleSecurityStore(this)
         isLoopEnabled = prefs.loopDefault
         libraryRepository = VideoLibraryRepository(this)
         localVideoServer = LocalHttpVideoServer(contentResolver, ioScope)
@@ -350,17 +360,25 @@ class MainActivity : ComponentActivity() {
         applySystemBarsAppearance(darkPlayer = false)
         selectTab(MainTab.VIDEOS)
         updateViewModeIcon()
+        updateDoubleSecurityButtonUi()
         updateOverlayBannerVisibility()
         updatePipCountUi(totalPipCount())
         lastKnownAllFilesAccess = hasAllFilesAccess()
         refreshLibrary()
 
-        val incomingAction = intent?.action
-        handleIncomingIntent(intent)
-        if (incomingAction == Intent.ACTION_MAIN) {
-            restoreSavedQueueWithoutAutoplay()
-            maybePromptOverlayOnFirstLaunch()
+        isSessionUnlocked = savedInstanceState?.getBoolean(KEY_SESSION_UNLOCKED, false) ?: false
+        if (!isSessionUnlocked && securityStore.shouldLockOnLaunch()) {
+            pendingLaunchIntent = intent
+            securityLockController.show()
+        } else {
+            isSessionUnlocked = true
+            runPostUnlockLaunchFlow(intent)
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(KEY_SESSION_UNLOCKED, isSessionUnlocked)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
@@ -393,6 +411,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (::securityLockController.isInitialized) {
+            securityLockController.cancelTimers()
+        }
         saveCurrentPlaybackPosition()
         playerGestureController.stopTicker()
         releasePlayer()
@@ -406,6 +427,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (!isSessionUnlocked && ::securityLockController.isInitialized && securityLockController.isShowing()) {
+            pendingLaunchIntent = intent
+            return
+        }
         handleIncomingIntent(intent)
     }
 
@@ -454,6 +479,10 @@ class MainActivity : ComponentActivity() {
         btnEmptyCloseAllPip = findViewById(R.id.btnEmptyCloseAllPip)
         tvEmptyCloseAllPip = findViewById(R.id.tvEmptyCloseAllPip)
         btnAllFilesHintBanner = findViewById(R.id.btnAllFilesHintBanner)
+        btnDoubleSecurity = findViewById(R.id.btnDoubleSecurity)
+        ivDoubleSecurityIcon = findViewById(R.id.ivDoubleSecurityIcon)
+        tvDoubleSecurityLabel = findViewById(R.id.tvDoubleSecurityLabel)
+        securityLockOverlay = findViewById(R.id.securityLockOverlay)
         videosProgress = findViewById(R.id.videosProgress)
         videosGridView = findViewById(R.id.videosGridView)
         videosEmptyState = findViewById(R.id.videosEmptyState)
@@ -511,6 +540,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun setupControllers() {
+        securityLockController = DoubleSecurityUiHelper.SecurityLockController(
+            activity = this,
+            store = securityStore,
+            overlayRoot = securityLockOverlay,
+            mainShell = mainShell,
+            onUnlocked = {
+                isSessionUnlocked = true
+                val pending = pendingLaunchIntent
+                pendingLaunchIntent = null
+                runPostUnlockLaunchFlow(pending)
+            }
+        )
+
         multiPipManager = MultiPipManager(
             context = this,
             container = multiPipContainer,
@@ -704,6 +746,7 @@ class MainActivity : ComponentActivity() {
         btnEmptyMultiPip.setOnClickListener { showSourceChooser(isMultiPip = true) }
         btnOverlayPermissionBanner.setOnClickListener { openOverlayPermissionSettings() }
         btnAllFilesHintBanner.setOnClickListener { requestAllFilesAccess() }
+        btnDoubleSecurity.setOnClickListener { openDoubleSecuritySheet() }
         btnEmptyCloseAllPip.setOnClickListener { closeAllPipWindows() }
 
         btnVideosEmptyPrimary.setOnClickListener {
@@ -1171,6 +1214,12 @@ class MainActivity : ComponentActivity() {
     private fun openSettingsSheet() {
         val hasNotif = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val securityActive = securityStore.shouldLockOnLaunch()
+        val securitySubtitle = when {
+            securityActive -> getString(R.string.security_status_active_format, securityStore.activeSteps().size)
+            securityStore.activeSteps().isNotEmpty() -> getString(R.string.security_status_ready_off)
+            else -> getString(R.string.security_settings_desc_off)
+        }
         PlayerSheetsHelper.showSettingsSheet(
             activity = this,
             prefs = prefs,
@@ -1178,6 +1227,8 @@ class MainActivity : ComponentActivity() {
             hasOverlayAccess = MultiPipOverlayService.canDrawOverlays(this),
             hasNotifAccess = hasNotif,
             pipCount = totalPipCount(),
+            doubleSecurityActive = securityActive,
+            doubleSecuritySubtitle = securitySubtitle,
             onEngineChanged = { engine ->
                 prefs.enginePreference = engine
                 updatePlayerEngineBadge()
@@ -1186,8 +1237,45 @@ class MainActivity : ComponentActivity() {
             onRequestStorage = { requestAllFilesAccess() },
             onRequestOverlay = { openOverlayPermissionSettings() },
             onRequestNotifications = { requestNotificationPermissionIfNeeded() },
-            onOpenHistory = { openHistoryScreen() }
+            onOpenHistory = { openHistoryScreen() },
+            onOpenDoubleSecurity = { openDoubleSecuritySheet() }
         )
+    }
+
+    private fun openDoubleSecuritySheet() {
+        DoubleSecurityUiHelper.showSetupSheet(
+            activity = this,
+            store = securityStore,
+            onStateChanged = {
+                updateDoubleSecurityButtonUi()
+                if (securityStore.shouldLockOnLaunch()) {
+                    // Mantém a sessão atual aberta (bloqueio vale apenas na próxima abertura do app).
+                    isSessionUnlocked = true
+                }
+            }
+        )
+    }
+
+    private fun updateDoubleSecurityButtonUi() {
+        val active = securityStore.shouldLockOnLaunch()
+        if (active) {
+            btnDoubleSecurity.setBackgroundResource(R.drawable.bg_control_pill_active)
+            ivDoubleSecurityIcon.setColorFilter(ContextCompat.getColor(this, R.color.accent_primary))
+            tvDoubleSecurityLabel.setTextColor(ContextCompat.getColor(this, R.color.accent_primary))
+        } else {
+            btnDoubleSecurity.setBackgroundResource(R.drawable.bg_floating_pill)
+            ivDoubleSecurityIcon.setColorFilter(ContextCompat.getColor(this, R.color.text_primary))
+            tvDoubleSecurityLabel.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+        }
+    }
+
+    private fun runPostUnlockLaunchFlow(launchIntent: Intent?) {
+        val incomingAction = launchIntent?.action
+        handleIncomingIntent(launchIntent)
+        if (incomingAction == Intent.ACTION_MAIN) {
+            restoreSavedQueueWithoutAutoplay()
+            maybePromptOverlayOnFirstLaunch()
+        }
     }
 
     private fun showSourceChooser(isMultiPip: Boolean) {
@@ -2373,5 +2461,6 @@ class MainActivity : ComponentActivity() {
         const val ACTION_OPEN_FROM_PIP = "com.example.action.OPEN_FROM_PIP"
         const val EXTRA_RESUME_POS_MS = "extra_resume_pos_ms"
         const val EXTRA_MIME_TYPE_HINT = "extra_mime_type_hint"
+        private const val KEY_SESSION_UNLOCKED = "key_session_unlocked"
     }
 }
