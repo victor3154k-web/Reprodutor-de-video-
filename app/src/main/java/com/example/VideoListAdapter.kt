@@ -12,6 +12,8 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -138,13 +140,14 @@ internal class VideoListAdapter(
         holder.btnFavorite.setOnClickListener { onToggleFavorite(item) }
         holder.btnMore.setOnClickListener { onMoreClick(item) }
 
-        // Miniatura assíncrona com tag para evitar flicker em reciclagem
+        // Miniatura assíncrona com cancelamento em reciclagem para evitar disputa de decoders
+        holder.thumbJob?.cancel()
         holder.ivThumb.tag = uriKey
         holder.ivThumb.setImageDrawable(null)
         holder.ivPlaceholder.visibility = View.VISIBLE
-        scope.launch {
-            val bitmap = repository.loadThumbnail(item.uri)
-            if (bitmap != null && holder.ivThumb.tag == uriKey) {
+        holder.thumbJob = scope.launch {
+            val bitmap = repository.loadThumbnail(item.uri, hintDurationMs = item.durationMs)
+            if (isActive && bitmap != null && holder.ivThumb.tag == uriKey) {
                 withContext(Dispatchers.Main) {
                     if (holder.ivThumb.tag == uriKey) {
                         holder.ivThumb.setImageBitmap(bitmap)
@@ -174,6 +177,7 @@ internal class VideoListAdapter(
         val tvMeta: TextView,
         val tvResume: TextView,
         val btnFavorite: ImageButton,
-        val btnMore: ImageButton
+        val btnMore: ImageButton,
+        var thumbJob: Job? = null
     )
 }

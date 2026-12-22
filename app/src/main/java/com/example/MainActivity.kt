@@ -991,7 +991,7 @@ class MainActivity : ComponentActivity() {
                         }
                         return@launch
                     }
-                    val bmp = libraryRepository.loadThumbnail(uri, 320, 180)
+                    val bmp = libraryRepository.loadThumbnail(uri, 320, 180, hintDurationMs = entry.durationMs)
                     if (bmp != null) {
                         withContext(Dispatchers.Main) {
                             ivThumb.setImageBitmap(bmp)
@@ -1082,7 +1082,7 @@ class MainActivity : ComponentActivity() {
             openVideoOptions(uri, name, mime)
         }
         ioScope.launch {
-            val bmp = libraryRepository.loadThumbnail(uri, 280, 158)
+            val bmp = libraryRepository.loadThumbnail(uri, 280, 158, hintDurationMs = durationMs)
             if (bmp != null) {
                 withContext(Dispatchers.Main) {
                     ivThumb.setImageBitmap(bmp)

@@ -13,12 +13,14 @@ import android.util.Log
 import android.util.LruCache
 import android.util.Size
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.util.ArrayDeque
-import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Repositório da biblioteca local de vídeos com:
@@ -56,7 +58,9 @@ internal class VideoLibraryRepository(private val context: Context) {
     }
 
     private val metadataCache: LruCache<String, VideoMetadata> = LruCache(250)
-    private val failedThumbKeys: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+    // Cache negativo com TTL curto para evitar "envenenamento" permanente quando vários decoders disputam hardware
+    private val failedThumbKeys: ConcurrentHashMap<String, Long> = ConcurrentHashMap()
+    private val frameDecodeSemaphore = Semaphore(MAX_CONCURRENT_FRAME_DECODES)
     private var lastLoadedItems: List<VideoItem> = emptyList()
     private var lastLoadTimestampMs: Long = 0L
     private var lastLoadHadAllFiles: Boolean = false
@@ -326,10 +330,7 @@ internal class VideoLibraryRepository(private val context: Context) {
     }
 
     private fun extractMetadataSafely(uri: Uri): VideoMetadata? {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            val attached = setDataSourceByFdOrFallback(retriever, uri)
-            if (!attached) return null
+        return withRetrieverDataSource(uri) { retriever ->
             val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
             val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
@@ -337,44 +338,67 @@ internal class VideoLibraryRepository(private val context: Context) {
             val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
                 ?.toIntOrNull() ?: 0
             if (dur > 0L || (w > 0 && h > 0)) VideoMetadata(dur, w, h) else null
-        } catch (_: Exception) {
-            null
-        } finally {
-            runCatching { retriever.release() }
         }
     }
 
     /**
-     * Anexa a fonte de vídeo usando FileDescriptor sempre que possível:
-     * essencial para arquivos renomeados ou sem extensão (ex.: `clipe.shhshs`),
-     * onde helpers baseados em extensão podem falhar.
+     * Mantém o FileDescriptor (`FileInputStream` / `ParcelFileDescriptor`) aberto durante toda a
+     * operação no [MediaMetadataRetriever] e informa o tamanho real do arquivo quando disponível —
+     * essencial para vídeos grandes (2K/4K) ou renomeados/sem extensão (ex.: `clipe.shhshs`).
      */
-    private fun setDataSourceByFdOrFallback(retriever: MediaMetadataRetriever, uri: Uri): Boolean {
-        return when (uri.scheme?.lowercase(Locale.ROOT)) {
-            "file" -> {
-                val path = uri.path ?: return false
-                val file = File(path)
-                if (!file.isFile || !file.canRead()) return false
-                runCatching {
-                    FileInputStream(file).use { fis ->
-                        retriever.setDataSource(fis.fd)
-                    }
-                    true
-                }.recoverCatching {
-                    retriever.setDataSource(path)
-                    true
-                }.getOrDefault(false)
+    private fun <T> withRetrieverDataSource(
+        uri: Uri,
+        block: (MediaMetadataRetriever) -> T?
+    ): T? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            when (uri.scheme?.lowercase(Locale.ROOT)) {
+                "file" -> {
+                    val path = uri.path ?: return null
+                    val file = File(path)
+                    if (!file.isFile || !file.canRead() || file.length() <= 0L) return null
+                    val viaFd = runCatching {
+                        FileInputStream(file).use { fis ->
+                            runCatching {
+                                retriever.setDataSource(fis.fd, 0L, file.length())
+                            }.recoverCatching {
+                                retriever.setDataSource(fis.fd)
+                            }.getOrThrow()
+                            block(retriever)
+                        }
+                    }.getOrNull()
+                    viaFd ?: runCatching {
+                        retriever.setDataSource(path)
+                        block(retriever)
+                    }.getOrNull()
+                }
+                "content" -> {
+                    val viaPfd = runCatching {
+                        context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                            val statSize = pfd.statSize
+                            runCatching {
+                                if (statSize > 0L) {
+                                    retriever.setDataSource(pfd.fileDescriptor, 0L, statSize)
+                                } else {
+                                    retriever.setDataSource(pfd.fileDescriptor)
+                                }
+                            }.recoverCatching {
+                                retriever.setDataSource(pfd.fileDescriptor)
+                            }.getOrThrow()
+                            block(retriever)
+                        }
+                    }.getOrNull()
+                    viaPfd ?: runCatching {
+                        retriever.setDataSource(context, uri)
+                        block(retriever)
+                    }.getOrNull()
+                }
+                else -> null
             }
-            "content" -> runCatching {
-                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                    retriever.setDataSource(pfd.fileDescriptor)
-                    true
-                } ?: false
-            }.recoverCatching {
-                retriever.setDataSource(context, uri)
-                true
-            }.getOrDefault(false)
-            else -> false
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 
@@ -404,69 +428,188 @@ internal class VideoLibraryRepository(private val context: Context) {
         return "${uri}|$sizeBytes|$dateSec"
     }
 
-    fun hasCachedThumbnailFailure(uri: Uri): Boolean = failedThumbKeys.contains(uri.toString())
+    fun hasCachedThumbnailFailure(uri: Uri): Boolean {
+        val ts = failedThumbKeys[uri.toString()] ?: return false
+        return if ((System.currentTimeMillis() - ts) < FAILED_THUMB_TTL_MS) {
+            true
+        } else {
+            failedThumbKeys.remove(uri.toString())
+            false
+        }
+    }
 
-    suspend fun loadThumbnail(uri: Uri, targetWidth: Int = 360, targetHeight: Int = 202): Bitmap? {
+    suspend fun loadThumbnail(
+        uri: Uri,
+        targetWidth: Int = 360,
+        targetHeight: Int = 202,
+        hintDurationMs: Long = 0L
+    ): Bitmap? {
         val key = uri.toString()
         thumbCache.get(key)?.let { return it }
-        if (failedThumbKeys.contains(key)) return null
+        if (hasCachedThumbnailFailure(uri)) return null
+
+        val safeW = targetWidth.coerceAtLeast(1)
+        val safeH = targetHeight.coerceAtLeast(1)
+        val isDisguisedName = VideoSignatureDetector.isDisguisedExtension(uri.lastPathSegment.orEmpty())
 
         return withContext(Dispatchers.IO) {
-            val bitmap = runCatching {
+            // 1. Caminho rápido do sistema (apenas para content:// ou file:// com extensão padrão)
+            val systemThumb = runCatching {
                 when {
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == "content" -> {
-                        context.contentResolver.loadThumbnail(uri, Size(targetWidth, targetHeight), null)
+                        context.contentResolver.loadThumbnail(uri, Size(safeW, safeH), null)
                     }
-                    uri.scheme == "file" && uri.path != null -> {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            ThumbnailUtils.createVideoThumbnail(
-                                File(uri.path!!),
-                                Size(targetWidth, targetHeight),
-                                null
-                            )
+                    !isDisguisedName && uri.scheme == "file" && uri.path != null -> {
+                        val file = File(uri.path!!)
+                        if (!file.isFile || !file.canRead()) null
+                        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            ThumbnailUtils.createVideoThumbnail(file, Size(safeW, safeH), null)
                         } else {
                             @Suppress("DEPRECATION")
                             ThumbnailUtils.createVideoThumbnail(
-                                uri.path!!,
+                                file.absolutePath,
                                 MediaStore.Images.Thumbnails.MINI_KIND
                             )
                         }
                     }
                     else -> null
                 }
-            }.getOrNull() ?: runCatching {
-                val retriever = MediaMetadataRetriever()
-                try {
-                    if (!setDataSourceByFdOrFallback(retriever, uri)) return@runCatching null
-                    val rawFrame = retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    if (rawFrame != null && (rawFrame.width > targetWidth * 2 || rawFrame.height > targetHeight * 2)) {
-                        Bitmap.createScaledBitmap(rawFrame, targetWidth.coerceAtLeast(1), targetHeight.coerceAtLeast(1), true)
-                    } else {
-                        rawFrame
-                    }
-                } finally {
-                    runCatching { retriever.release() }
-                }
-            }.onFailure {
-                Log.d(TAG, "Miniatura indisponível para item")
             }.getOrNull()
 
-            if (bitmap != null) {
+            if (systemThumb != null) {
+                val scaled = scaleDownAndRecycleIfNeeded(systemThumb, safeW, safeH)
                 failedThumbKeys.remove(key)
-                thumbCache.put(key, bitmap)
+                thumbCache.put(key, scaled)
+                return@withContext scaled
+            }
+
+            // 2 & 3. Decodificação controlada por semáforo para não esgotar codecs de hardware/RAM em vídeos 2K/4K
+            val decoded = frameDecodeSemaphore.withPermit {
+                thumbCache.get(key)?.let { return@withPermit it }
+
+                // 2. MediaMetadataRetriever via FD com getScaledFrameAtTime + múltiplos timestamps/índice 0
+                val viaRetriever = extractFrameWithRetriever(uri, safeW, safeH, hintDurationMs)
+                if (viaRetriever != null) {
+                    return@withPermit viaRetriever
+                }
+
+                // 3. Fallback por software (MediaExtractor + MediaCodec SW c2.android.*/OMX.google.*) via FD
+                SoftwareFrameDecoder.extractThumbnail(
+                    context = context,
+                    uri = uri,
+                    targetWidth = safeW,
+                    targetHeight = safeH,
+                    hintDurationMs = hintDurationMs
+                )
+            }
+
+            if (decoded != null) {
+                failedThumbKeys.remove(key)
+                thumbCache.put(key, decoded)
             } else {
                 if (failedThumbKeys.size > MAX_FAILED_THUMB_CACHE) failedThumbKeys.clear()
-                failedThumbKeys.add(key)
+                failedThumbKeys[key] = System.currentTimeMillis()
+                Log.d(TAG, "Miniatura indisponível após fallbacks")
             }
-            bitmap
+            decoded
         }
+    }
+
+    private fun extractFrameWithRetriever(
+        uri: Uri,
+        targetWidth: Int,
+        targetHeight: Int,
+        hintDurationMs: Long
+    ): Bitmap? {
+        return withRetrieverDataSource(uri) { retriever ->
+            val durationMs = if (hintDurationMs > 0L) {
+                hintDurationMs
+            } else {
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L
+            }
+            val srcW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull() ?: 0
+            val srcH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull() ?: 0
+            val (scaledW, scaledH) = if (srcW > 0 && srcH > 0) {
+                SoftwareFrameDecoder.computeTargetDimensions(srcW, srcH, targetWidth * 2, targetHeight * 2)
+            } else {
+                (targetWidth * 2) to (targetHeight * 2)
+            }
+
+            val timestampsUs = buildList {
+                if (durationMs > 2_000L) {
+                    add(1_000_000L)
+                    add(0L)
+                    add(((durationMs / 4L) * 1_000L).coerceAtMost(20_000_000L))
+                } else {
+                    add(0L)
+                }
+            }.distinct()
+
+            for (timeUs in timestampsUs) {
+                val scaled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    runCatching {
+                        retriever.getScaledFrameAtTime(
+                            timeUs,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            scaledW,
+                            scaledH
+                        )
+                    }.getOrNull()
+                } else null
+                if (scaled != null) {
+                    return@withRetrieverDataSource scaleDownAndRecycleIfNeeded(scaled, targetWidth, targetHeight)
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val firstFrame = runCatching { retriever.getFrameAtIndex(0) }.getOrNull()
+                if (firstFrame != null) {
+                    return@withRetrieverDataSource scaleDownAndRecycleIfNeeded(firstFrame, targetWidth, targetHeight)
+                }
+            }
+
+            for (timeUs in timestampsUs) {
+                val rawFrame = runCatching {
+                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }.getOrNull() ?: runCatching {
+                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_PREVIOUS_SYNC)
+                }.getOrNull()
+                if (rawFrame != null) {
+                    return@withRetrieverDataSource scaleDownAndRecycleIfNeeded(rawFrame, targetWidth, targetHeight)
+                }
+            }
+            null
+        }
+    }
+
+    private fun scaleDownAndRecycleIfNeeded(source: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
+        val maxW = (targetWidth * 2).coerceAtLeast(1)
+        val maxH = (targetHeight * 2).coerceAtLeast(1)
+        if (source.width <= maxW && source.height <= maxH) return source
+        val (outW, outH) = SoftwareFrameDecoder.computeTargetDimensions(
+            source.width,
+            source.height,
+            targetWidth,
+            targetHeight
+        )
+        val scaled = runCatching {
+            Bitmap.createScaledBitmap(source, outW, outH, true)
+        }.getOrNull() ?: return source
+        if (scaled !== source) {
+            source.recycle()
+        }
+        return scaled
     }
 
     companion object {
         private const val TAG = "VideoLibraryRepo"
         private const val SCAN_CACHE_TTL_MS = 20_000L
         private const val MAX_METADATA_ENRICH_PER_PASS = 80
+        private const val MAX_CONCURRENT_FRAME_DECODES = 2
+        internal const val FAILED_THUMB_TTL_MS = 15_000L
         internal const val MAX_BINARY_SCAN_FILES = 6_000
         internal const val MAX_BINARY_SCAN_DEPTH = 6
         internal const val MAX_BINARY_SCAN_TIME_MS = 10_000L

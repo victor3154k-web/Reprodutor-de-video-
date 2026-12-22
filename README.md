@@ -2,7 +2,7 @@
 
 Reprodutor de vídeo Android (Kotlin + Views/XML, compatível com **Android 7.0 / API 24+**) com estética inspirada no **Samsung One UI 6/7**, suporte a múltiplos motores de reprodução, **Multi-PiP** em segundo plano, detecção binária de vídeos por *magic bytes*, fila persistente, legendas externas e controles de mídia na notificação e na tela bloqueada.
 
-Versão atual: **`1.0.alpha.12`** (`versionCode = 12`).
+Versão atual: **`1.0.alpha.13`** (`versionCode = 13`).
 
 ---
 
@@ -15,7 +15,7 @@ Versão atual: **`1.0.alpha.12`** (`versionCode = 12`).
   - Varredura recursiva em largura (BFS) em todas as pastas acessíveis (`Download`, `Movies`, `DCIM`, `Pictures`, `Documents`, `Videos`, `Android/media`, subpastas, pastas personalizadas e raiz), com sondagem complementar em `MediaStore.Files` quando não há acesso total e aviso discreto na aba *Vídeos* para conceder permissão quando necessário.
   - Suporte também a variantes QuickTime/MP4 que iniciam com atoms `wide`/`free`/`skip`/`moov` (inclusive `moov` > 64 KB), MP4 HEVC com brands de vídeo e MPEG-TS/M2TS com bytes iniciais antes do sync `0x47`.
   - Deduplicação consistente entre `MediaStore` e varredura binária por URI e caminho normalizado, mantendo metadados mais completos.
-  - Extração de metadados e miniaturas via `FileDescriptor` em segundo plano, com cache negativo em falhas e placeholder discreto quando não há miniatura/duração.
+  - Extração resiliente de metadados e miniaturas via `FileDescriptor` em segundo plano: usa `getScaledFrameAtTime` (API 27+), `getFrameAtIndex(0)` (API 28+), múltiplos timestamps, **fallback por software** (`SoftwareFrameDecoder` com `MediaExtractor` + `MediaCodec` `c2.android.*`/`OMX.google.*` e subamostragem direta YUV -> Bitmap para vídeos 2K/4K/60fps ou renomeados), semáforo de concorrência (`2` decoders simultâneos), cancelamento em reciclagem e cache negativo com TTL curto (`15s`).
   - Alternativa sem permissão ampla via seletor nativo do Android (SAF / Photo Picker).
 - **Favoritos e Histórico separados**:
   - A aba inferior **Favoritos** exibe exclusivamente vídeos favoritados (mantendo 3 abas principais: *Vídeos*, *Pastas*, *Favoritos*).
