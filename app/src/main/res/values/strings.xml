@@ -56,6 +56,8 @@
     <string name="library_permission_desc">Para listar automaticamente seus vídeos, miniaturas e pastas do aparelho, conceda permissão de acesso aos arquivos. Você também pode abrir arquivos manualmente.</string>
     <string name="library_permission_cta">Permitir acesso</string>
     <string name="library_permission_secondary">Abrir arquivo</string>
+    <string name="all_files_hint_banner">Permita acesso aos arquivos para encontrar vídeos renomeados ou sem extensão em todas as pastas.</string>
+    <string name="all_files_hint_action">Permitir</string>
     <string name="library_scanning">Carregando vídeos…</string>
     <string name="videos_count_format">%1$d vídeo</string>
     <string name="videos_count_plural">%1$d vídeos</string>

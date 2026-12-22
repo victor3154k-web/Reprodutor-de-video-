@@ -154,4 +154,58 @@ class VideoSignatureDetectorTest {
         assertEquals("MOV", detectedMoov?.formatLabel)
         assertEquals("video/quicktime", detectedMoov?.mimeType)
     }
+
+    @Test
+    fun detectsHevcMp4WithVideoBrandAndRejectsHevcImageOnly() {
+        val hevcMp4 = byteArrayOf(
+            0x00, 0x00, 0x00, 0x18,
+            'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+            'h'.code.toByte(), 'e'.code.toByte(), 'v'.code.toByte(), 'c'.code.toByte(),
+            0x00, 0x00, 0x00, 0x00,
+            'i'.code.toByte(), 's'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+            'm'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte(), '2'.code.toByte()
+        )
+        val detected = VideoSignatureDetector.detect(hevcMp4)
+        assertNotNull(detected)
+        assertEquals("MP4", detected?.formatLabel)
+
+        val hevcImageOnly = byteArrayOf(
+            0x00, 0x00, 0x00, 0x18,
+            'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+            'h'.code.toByte(), 'e'.code.toByte(), 'v'.code.toByte(), 'c'.code.toByte(),
+            0x00, 0x00, 0x00, 0x00,
+            'm'.code.toByte(), 'i'.code.toByte(), 'f'.code.toByte(), '1'.code.toByte(),
+            'h'.code.toByte(), 'e'.code.toByte(), 'i'.code.toByte(), 'c'.code.toByte()
+        )
+        assertNull(VideoSignatureDetector.detect(hevcImageOnly))
+    }
+
+    @Test
+    fun detectsLargeFaststartMoovAtomOver64Kb() {
+        // moov box size = 0x00030000 (196608 bytes > 64 KB)
+        val largeMoov = byteArrayOf(
+            0x00, 0x03, 0x00, 0x00,
+            'm'.code.toByte(), 'o'.code.toByte(), 'o'.code.toByte(), 'v'.code.toByte(),
+            0x00, 0x00, 0x00, 0x6C,
+            'm'.code.toByte(), 'v'.code.toByte(), 'h'.code.toByte(), 'd'.code.toByte(),
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+        )
+        val detected = VideoSignatureDetector.detect(largeMoov)
+        assertNotNull(detected)
+        assertEquals("MOV", detected?.formatLabel)
+        assertEquals("video/quicktime", detected?.mimeType)
+    }
+
+    @Test
+    fun detectsMpegTsWithLeadingPaddingBytes() {
+        val ts = ByteArray(420)
+        ts[12] = 0x47
+        ts[12 + 188] = 0x47
+        ts[12 + 376] = 0x47
+
+        val detected = VideoSignatureDetector.detect(ByteArrayInputStream(ts))
+        assertNotNull(detected)
+        assertEquals("MPEG-TS", detected?.formatLabel)
+        assertEquals("video/mp2t", detected?.mimeType)
+    }
 }

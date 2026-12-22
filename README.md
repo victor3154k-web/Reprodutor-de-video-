@@ -2,7 +2,7 @@
 
 Reprodutor de vídeo Android (Kotlin + Views/XML, compatível com **Android 7.0 / API 24+**) com estética inspirada no **Samsung One UI 6/7**, suporte a múltiplos motores de reprodução, **Multi-PiP** em segundo plano, detecção binária de vídeos por *magic bytes*, fila persistente, legendas externas e controles de mídia na notificação e na tela bloqueada.
 
-Versão atual: **`1.0.alpha.11`** (`versionCode = 11`).
+Versão atual: **`1.0.alpha.12`** (`versionCode = 12`).
 
 ---
 
@@ -12,7 +12,8 @@ Versão atual: **`1.0.alpha.11`** (`versionCode = 11`).
 - **Biblioteca e Pastas**:
   - Gerenciador de arquivos embutido com atalhos para `Downloads`, `DCIM`, `Movies` e `Android/media`.
   - Detecção de vídeos renomeados ou sem extensão usual (ex.: `clipe.shhshs`, `arquivo.nshsh`, sem extensão) por assinatura binária (*magic bytes*, lendo apenas os primeiros 512 bytes — sem ler o arquivo inteiro e sem renomear/alterar o arquivo original).
-  - Suporte também a variantes QuickTime/MP4 que iniciam com atoms `wide`/`free`/`skip`/`moov`.
+  - Varredura recursiva em largura (BFS) em todas as pastas acessíveis (`Download`, `Movies`, `DCIM`, `Pictures`, `Documents`, `Videos`, `Android/media`, subpastas, pastas personalizadas e raiz), com sondagem complementar em `MediaStore.Files` quando não há acesso total e aviso discreto na aba *Vídeos* para conceder permissão quando necessário.
+  - Suporte também a variantes QuickTime/MP4 que iniciam com atoms `wide`/`free`/`skip`/`moov` (inclusive `moov` > 64 KB), MP4 HEVC com brands de vídeo e MPEG-TS/M2TS com bytes iniciais antes do sync `0x47`.
   - Deduplicação consistente entre `MediaStore` e varredura binária por URI e caminho normalizado, mantendo metadados mais completos.
   - Extração de metadados e miniaturas via `FileDescriptor` em segundo plano, com cache negativo em falhas e placeholder discreto quando não há miniatura/duração.
   - Alternativa sem permissão ampla via seletor nativo do Android (SAF / Photo Picker).
@@ -90,7 +91,7 @@ export KEY_PASSWORD=...
 ## Limitações conhecidas
 
 - **Ação "Abrir no Chrome"**: por ser abertura externa, pode não oferecer os mesmos recursos de fila, legendas externas nem controles via `MediaSession` (notificação/tela bloqueada). O app avisa claramente antes de abrir e mantém o player atual se falhar.
-- **Descoberta de vídeos renomeados/sem extensão**: a varredura binária complementar não-recursiva atua nas pastas padrão (`Movies`, `Download`, `DCIM/Camera`, `DCIM`) até um limite seguro por passagem quando há permissão de acesso total; fora dela, use o seletor nativo (SAF / Photo Picker), sem adição de novas permissões amplas.
+- **Descoberta de vídeos renomeados/sem extensão**: com acesso total aos arquivos, a varredura recursiva BFS percorre todas as pastas acessíveis (ignorando `Android/data`, `Android/obb`, `.thumbnails`, `.trash`, `.cache` e `LOST.DIR`) com limite seguro por passagem (`6.000` arquivos, profundidade `6`, tempo `10s`). Sem acesso total, o app usa sondagem em `MediaStore.Files` e mantém o seletor nativo (SAF / Photo Picker), sem adicionar novas permissões amplas.
 - **Legendas `.ass` / `.ssa`**: têm suporte parcial no renderizador padrão do Media3; estilos avançados podem ser simplificados.
 - **Descoberta automática de legendas**: funciona apenas para vídeos abertos via URI `file://` na mesma pasta; para vídeos `content://`, use a seleção manual pelo seletor de documentos.
 - **Assinatura de release**: requer as variáveis `KEYSTORE_PATH`, `STORE_PASSWORD` e `KEY_PASSWORD` e um arquivo keystore válido fora do controle de versão.

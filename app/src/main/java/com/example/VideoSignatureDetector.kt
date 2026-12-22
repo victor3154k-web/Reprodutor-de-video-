@@ -36,20 +36,26 @@ internal object VideoSignatureDetector {
         0x0D, 0x01, 0x02, 0x01, 0x01, 0x02
     )
 
-    // ISO BMFF brands que representam imagem ou áudio puro (não devem ser marcados como vídeo)
+    // ISO BMFF brands que representam exclusivamente imagem ou áudio puro
     private val NON_VIDEO_FTYP_BRANDS = setOf(
-        "heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs",
+        "heic", "heix", "heim", "heis", "hevm", "hevs",
         "mif1", "msf1", "avif", "avis", "miaf", "j2ki", "j2is",
         "m4a ", "m4b ", "m4p ", "f4a ", "f4b "
     )
 
+    // Brands HEVC que podem aparecer tanto em HEIC quanto em MP4 H.265;
+    // só rejeitamos se não houver nenhum brand explícito de vídeo junto.
+    private val AMBIGUOUS_HEVC_BRANDS = setOf("hevc", "hevx")
+
     // ISO BMFF brands explicitamente de vídeo
     private val VIDEO_FTYP_BRANDS = setOf(
-        "isom", "iso2", "iso3", "iso4", "iso5", "iso6",
-        "avc1", "av01", "mp41", "mp42", "mp71", "mp4v",
+        "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "iso7", "iso8", "iso9",
+        "avc1", "avc2", "avc3", "av01", "hvc1", "hev1", "vp09", "dby1",
+        "mp41", "mp42", "mp71", "mp4v", "mp4s", "mmp4", "kddi", "nvr1",
+        "cmfc", "cmfs", "msdh", "msix",
         "dash", "msnv", "ndsc", "ndsh", "ndsm", "ndsp", "ndss", "ndxc", "ndxh", "ndxm", "ndxp", "ndxs",
         "m4v ", "m4vh", "m4vp", "f4v ", "f4p ",
-        "qt  ", "moov",
+        "qt  ", "qt\u0000\u0000", "moov",
         "3gp1", "3gp2", "3gp3", "3gp4", "3gp5", "3gp6", "3gp7", "3gp8", "3gp9",
         "3g2a", "3g2b", "3g2c", "3ge6", "3ge7", "3gg6", "3gr6", "3gs6"
     )
@@ -236,11 +242,14 @@ internal object VideoSignatureDetector {
             offset += 4
         }
 
-        // Se algum brand compatível for explicitamente de imagem estática sem brand de vídeo, rejeita
         val hasVideoBrand = brands.any { it in VIDEO_FTYP_BRANDS }
         if (!hasVideoBrand) {
-            // Rejeita m4a/avif/heif mesmo que majorBrand não esteja no topo
+            if (majorBrand in AMBIGUOUS_HEVC_BRANDS) return null
             if (brands.any { it in NON_VIDEO_FTYP_BRANDS }) return null
+            return null
+        }
+        // Se majorBrand for ambíguo (hevc/hevx) mas vier acompanhado de brand de imagem estática sem brand MP4/MOV real
+        if (majorBrand in AMBIGUOUS_HEVC_BRANDS && brands.any { it in NON_VIDEO_FTYP_BRANDS }) {
             return null
         }
 
@@ -262,6 +271,13 @@ internal object VideoSignatureDetector {
         val firstBoxSize = readBigEndianInt(bytes, 0)
         val firstType = readAscii(bytes, 4, 4)
         if (firstType !in setOf("wide", "free", "skip", "moov")) return null
+        // Primeiro valida atoms moov grandes (comuns em vídeos faststart > 64 KB)
+        if (firstType == "moov" && firstBoxSize >= 8 && size >= 24) {
+            val ascii = buildAsciiWindow(bytes, minOf(size, HEADER_READ_SIZE)).lowercase(Locale.ROOT)
+            if (ascii.contains("mvhd") || ascii.contains("trak")) {
+                return DetectedVideo("MOV", "video/quicktime", "atom:moov")
+            }
+        }
         if (firstBoxSize < 8 || firstBoxSize > 65_536) return null
 
         // Verifica o próximo atom se couber no cabeçalho lido (sem ler o arquivo inteiro)
@@ -275,12 +291,7 @@ internal object VideoSignatureDetector {
                 else -> null
             }
         }
-        return if (firstType == "moov" && size >= 24) {
-            val ascii = buildAsciiWindow(bytes, minOf(size, 128)).lowercase(Locale.ROOT)
-            if (ascii.contains("mvhd") || ascii.contains("trak")) {
-                DetectedVideo("MOV", "video/quicktime", "atom:moov")
-            } else null
-        } else null
+        return null
     }
 
     private fun detectEbml(bytes: ByteArray, size: Int): DetectedVideo? {
@@ -293,7 +304,7 @@ internal object VideoSignatureDetector {
             return null
         }
 
-        val scanLimit = minOf(size, 128)
+        val scanLimit = minOf(size, HEADER_READ_SIZE)
         val asciiHeader = buildAsciiWindow(bytes, scanLimit).lowercase(Locale.ROOT)
         return when {
             asciiHeader.contains("webm") ->
@@ -320,19 +331,29 @@ internal object VideoSignatureDetector {
     }
 
     private fun isMpegTs188(bytes: ByteArray, size: Int): Boolean {
-        if (size >= 377) {
-            return bytes[0] == 0x47.toByte() &&
-                bytes[188] == 0x47.toByte() &&
-                bytes[376] == 0x47.toByte()
+        val lastStart = size - 377
+        if (lastStart < 0) return false
+        for (start in 0..lastStart) {
+            if (bytes[start] == 0x47.toByte() &&
+                bytes[start + 188] == 0x47.toByte() &&
+                bytes[start + 376] == 0x47.toByte()
+            ) {
+                return true
+            }
         }
         return false
     }
 
     private fun isMpegTs192(bytes: ByteArray, size: Int): Boolean {
-        if (size >= 389) {
-            return bytes[4] == 0x47.toByte() &&
-                bytes[196] == 0x47.toByte() &&
-                bytes[388] == 0x47.toByte()
+        val lastStart = size - 389
+        if (lastStart < 0) return false
+        for (start in 0..lastStart) {
+            if (bytes[start + 4] == 0x47.toByte() &&
+                bytes[start + 196] == 0x47.toByte() &&
+                bytes[start + 388] == 0x47.toByte()
+            ) {
+                return true
+            }
         }
         return false
     }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.util.ArrayDeque
 import java.util.Collections
 import java.util.Locale
 
@@ -60,7 +61,11 @@ internal class VideoLibraryRepository(private val context: Context) {
     private var lastLoadTimestampMs: Long = 0L
     private var lastLoadHadAllFiles: Boolean = false
 
-    suspend fun loadVideos(hasAllFilesAccess: Boolean, force: Boolean = false): List<VideoItem> =
+    suspend fun loadVideos(
+        hasAllFilesAccess: Boolean,
+        force: Boolean = false,
+        onPreliminaryResults: ((List<VideoItem>) -> Unit)? = null
+    ): List<VideoItem> =
         withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis()
             if (force) {
@@ -76,7 +81,7 @@ internal class VideoLibraryRepository(private val context: Context) {
             val byPath = LinkedHashMap<String, VideoItem>()
             val byUri = LinkedHashMap<String, VideoItem>()
 
-            // 1. Consulta rápida ao MediaStore (funciona sem varredura pesada de disco)
+            // 1. Consulta rápida ao MediaStore.Video.Media
             runCatching {
                 val projection = buildList {
                     add(MediaStore.Video.Media._ID)
@@ -132,6 +137,7 @@ internal class VideoLibraryRepository(private val context: Context) {
                         val folderName = (if (bucketCol >= 0 && !cursor.isNull(bucketCol)) cursor.getString(bucketCol) else null)
                             ?.takeIf { it.isNotBlank() }
                             ?: folderPath.substringAfterLast('/').ifBlank { "Vídeos" }
+                        val disguised = VideoSignatureDetector.isDisguisedExtension(name)
 
                         val normalizedPath = normalizePath(rawPath)
                         val item = VideoItem(
@@ -144,7 +150,9 @@ internal class VideoLibraryRepository(private val context: Context) {
                             width = width,
                             height = height,
                             folderPath = folderPath,
-                            folderName = folderName
+                            folderName = folderName,
+                            isDisguisedBinary = disguised,
+                            detectedFormatLabel = if (disguised) inferFormatLabelFromMime(mime) else null
                         )
                         byUri[uri.toString()] = item
                         if (!normalizedPath.isNullOrBlank()) {
@@ -156,52 +164,43 @@ internal class VideoLibraryRepository(private val context: Context) {
                 Log.w(TAG, "Consulta MediaStore falhou", err)
             }
 
-            // 2. Complemento leve e não-recursivo em pastas acessíveis quando há acesso total
-            //    (inclui vídeos renomeados ou sem extensão identificados por magic bytes)
+            if (onPreliminaryResults != null && byUri.isNotEmpty()) {
+                onPreliminaryResults(deduplicateVideos(byUri.values.toList()))
+            }
+
+            // 2. Descoberta binária de vídeos renomeados ou sem extensão:
+            //    - Com acesso total: varredura recursiva BFS em todas as pastas acessíveis do armazenamento.
+            //    - Sem acesso total: sondagem leve em MediaStore.Files (útil no Android 7–10 e arquivos acessíveis).
             if (hasAllFilesAccess) {
                 val root = Environment.getExternalStorageDirectory()
-                val scanDirs = listOf(
-                    File(root, "Movies"),
+                val priorityRoots = listOf(
                     File(root, "Download"),
-                    File(root, "DCIM/Camera"),
-                    File(root, "DCIM")
+                    File(root, "Movies"),
+                    File(root, "DCIM"),
+                    File(root, "Pictures"),
+                    File(root, "Documents"),
+                    File(root, "Videos"),
+                    File(root, "Video"),
+                    File(root, "Android/media"),
+                    root
                 )
-                var scannedFiles = 0
-                for (dir in scanDirs) {
-                    if (scannedFiles >= MAX_BINARY_SCAN_FILES) break
-                    if (!dir.exists() || !dir.isDirectory || !dir.canRead()) continue
-                    val files = runCatching { dir.listFiles() }.getOrNull() ?: continue
-                    for (file in files) {
-                        if (scannedFiles >= MAX_BINARY_SCAN_FILES) break
-                        if (!file.isFile || !file.canRead() || file.length() <= 0L) continue
-                        val normalized = normalizePath(file.absolutePath) ?: continue
-                        if (byPath.containsKey(normalized)) continue
-                        scannedFiles++
-                        val detected = runCatching { VideoSignatureDetector.detect(file) }
-                            .onFailure { Log.d(TAG, "Falha ao ler cabeçalho binário de arquivo") }
-                            .getOrNull() ?: continue
-                        val disguised = VideoSignatureDetector.isDisguisedExtension(file.name)
-                        val uri = Uri.fromFile(file)
-                        val dateSec = file.lastModified() / 1000L
-                        val cachedMeta = metadataCache.get(metadataCacheKey(uri, file.length(), dateSec))
-                        val item = VideoItem(
-                            uri = uri,
-                            displayName = file.name,
-                            mimeType = detected.mimeType,
-                            durationMs = cachedMeta?.durationMs ?: 0L,
-                            sizeBytes = file.length(),
-                            dateAddedSec = dateSec,
-                            width = cachedMeta?.width ?: 0,
-                            height = cachedMeta?.height ?: 0,
-                            folderPath = dir.absolutePath,
-                            folderName = dir.name,
-                            isDisguisedBinary = disguised,
-                            detectedFormatLabel = detected.formatLabel
-                        )
-                        byPath[normalized] = item
-                        byUri[uri.toString()] = item
+                val discovered = scanRootsForBinaryVideos(
+                    roots = priorityRoots,
+                    existingPaths = byPath.keys,
+                    metadataLookup = { uri, sizeBytes, dateSec ->
+                        metadataCache.get(metadataCacheKey(uri, sizeBytes, dateSec))
+                    }
+                )
+                for (item in discovered) {
+                    val uriKey = item.uri.toString()
+                    val normalized = normalizePath(item.uri.path)
+                    if (!byUri.containsKey(uriKey) && (normalized == null || !byPath.containsKey(normalized))) {
+                        byUri[uriKey] = item
+                        if (normalized != null) byPath[normalized] = item
                     }
                 }
+            } else {
+                probeMediaStoreFilesForBinaryVideos(byPath, byUri)
             }
 
             val result = deduplicateVideos(byUri.values.toList())
@@ -210,6 +209,84 @@ internal class VideoLibraryRepository(private val context: Context) {
             lastLoadHadAllFiles = hasAllFilesAccess
             result
         }
+
+    private fun probeMediaStoreFilesForBinaryVideos(
+        byPath: MutableMap<String, VideoItem>,
+        byUri: MutableMap<String, VideoItem>
+    ) {
+        runCatching {
+            val filesUri = MediaStore.Files.getContentUri("external") ?: return
+            val projection = arrayOf(
+                MediaStore.Files.FileColumns._ID,
+                MediaStore.Files.FileColumns.DISPLAY_NAME,
+                MediaStore.Files.FileColumns.MIME_TYPE,
+                MediaStore.Files.FileColumns.SIZE,
+                MediaStore.Files.FileColumns.DATE_ADDED,
+                MediaStore.Files.FileColumns.DATA,
+                MediaStore.Files.FileColumns.MEDIA_TYPE
+            )
+            val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} = ? AND ${MediaStore.Files.FileColumns.SIZE} >= ?"
+            val selectionArgs = arrayOf(
+                MediaStore.Files.FileColumns.MEDIA_TYPE_NONE.toString(),
+                MIN_BINARY_VIDEO_BYTES.toString()
+            )
+            var probed = 0
+            context.contentResolver.query(
+                filesUri,
+                projection,
+                selection,
+                selectionArgs,
+                "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                val dateCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_ADDED)
+                val dataCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+
+                while (cursor.moveToNext() && probed < MAX_MEDIASTORE_FILES_PROBE) {
+                    val id = cursor.getLong(idCol)
+                    val uri = ContentUris.withAppendedId(filesUri, id)
+                    val rawPath = if (dataCol >= 0 && !cursor.isNull(dataCol)) cursor.getString(dataCol) else null
+                    val normalized = normalizePath(rawPath)
+                    if (byUri.containsKey(uri.toString()) || (normalized != null && byPath.containsKey(normalized))) {
+                        continue
+                    }
+                    val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+                    if (size < MIN_BINARY_VIDEO_BYTES) continue
+                    probed++
+                    val detected = runCatching { VideoSignatureDetector.detect(context.contentResolver, uri) }
+                        .getOrNull() ?: continue
+                    val name = (if (nameCol >= 0 && !cursor.isNull(nameCol)) cursor.getString(nameCol) else null)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: rawPath?.substringAfterLast('/')
+                        ?: "Vídeo $id"
+                    val date = if (dateCol >= 0 && !cursor.isNull(dateCol)) cursor.getLong(dateCol) else 0L
+                    val folderPath = rawPath?.substringBeforeLast('/', "") ?: ""
+                    val folderName = folderPath.substringAfterLast('/').ifBlank { "Arquivos" }
+                    val cachedMeta = metadataCache.get(metadataCacheKey(uri, size, date))
+                    val item = VideoItem(
+                        uri = uri,
+                        displayName = name,
+                        mimeType = detected.mimeType,
+                        durationMs = cachedMeta?.durationMs ?: 0L,
+                        sizeBytes = size,
+                        dateAddedSec = date,
+                        width = cachedMeta?.width ?: 0,
+                        height = cachedMeta?.height ?: 0,
+                        folderPath = folderPath,
+                        folderName = folderName,
+                        isDisguisedBinary = VideoSignatureDetector.isDisguisedExtension(name),
+                        detectedFormatLabel = detected.formatLabel
+                    )
+                    byUri[uri.toString()] = item
+                    if (normalized != null) byPath[normalized] = item
+                }
+            }
+        }.onFailure {
+            Log.d(TAG, "Sondagem MediaStore.Files indisponível")
+        }
+    }
 
     /**
      * Completa duração e resolução em background apenas para itens sem metadados
@@ -389,9 +466,131 @@ internal class VideoLibraryRepository(private val context: Context) {
     companion object {
         private const val TAG = "VideoLibraryRepo"
         private const val SCAN_CACHE_TTL_MS = 20_000L
-        private const val MAX_METADATA_ENRICH_PER_PASS = 40
-        private const val MAX_BINARY_SCAN_FILES = 400
+        private const val MAX_METADATA_ENRICH_PER_PASS = 80
+        internal const val MAX_BINARY_SCAN_FILES = 6_000
+        internal const val MAX_BINARY_SCAN_DEPTH = 6
+        internal const val MAX_BINARY_SCAN_TIME_MS = 10_000L
+        private const val MAX_MEDIASTORE_FILES_PROBE = 400
+        internal const val MIN_BINARY_VIDEO_BYTES = 16L
         private const val MAX_FAILED_THUMB_CACHE = 300
+
+        private val SKIP_DIR_NAMES = setOf(
+            ".thumbnails",
+            ".trash",
+            ".trashes",
+            "lost.dir",
+            ".cache"
+        )
+
+        /**
+         * Varre recursivamente (BFS) os diretórios informados identificando vídeos por magic bytes,
+         * incluindo arquivos renomeados (ex.: `.shhshs`, `.nshsh`) ou sem extensão, sem renomeá-los
+         * e sem ler o arquivo inteiro (lê apenas os primeiros 512 bytes de cada arquivo não indexado).
+         */
+        internal fun scanRootsForBinaryVideos(
+            roots: List<File>,
+            existingPaths: Set<String> = emptySet(),
+            maxFiles: Int = MAX_BINARY_SCAN_FILES,
+            maxDepth: Int = MAX_BINARY_SCAN_DEPTH,
+            maxDurationMs: Long = MAX_BINARY_SCAN_TIME_MS,
+            metadataLookup: ((Uri, Long, Long) -> VideoMetadata?)? = null
+        ): List<VideoItem> {
+            val found = mutableListOf<VideoItem>()
+            val queue = ArrayDeque<Pair<File, Int>>()
+            val queuedDirs = HashSet<String>()
+            val scannedFilesSet = HashSet<String>()
+            var scannedFilesCount = 0
+            val deadlineMs = System.currentTimeMillis() + maxDurationMs
+
+            for (root in roots) {
+                if (!root.exists() || !root.isDirectory || !root.canRead()) continue
+                val normDir = normalizePath(root.absolutePath) ?: continue
+                if (queuedDirs.add(normDir)) {
+                    queue.addLast(root to 0)
+                }
+            }
+
+            while (queue.isNotEmpty() && scannedFilesCount < maxFiles) {
+                if (System.currentTimeMillis() >= deadlineMs) break
+                val (dir, depth) = queue.removeFirst()
+                val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
+
+                // Ordena arquivos antes de subpastas para manter cobertura justa em cada nível
+                val subDirs = mutableListOf<File>()
+                for (child in children) {
+                    if (scannedFilesCount >= maxFiles || System.currentTimeMillis() >= deadlineMs) break
+                    if (child.isDirectory) {
+                        if (depth >= maxDepth) continue
+                        val childName = child.name.lowercase(Locale.ROOT)
+                        if (childName in SKIP_DIR_NAMES) continue
+                        if (isRestrictedAndroidSubdir(child)) continue
+                        if (!child.canRead()) continue
+                        val normSub = normalizePath(child.absolutePath) ?: continue
+                        if (queuedDirs.add(normSub)) {
+                            subDirs.add(child)
+                        }
+                    } else if (child.isFile && child.canRead()) {
+                        val size = child.length()
+                        if (size < MIN_BINARY_VIDEO_BYTES) continue
+                        val normFile = normalizePath(child.absolutePath) ?: continue
+                        if (normFile in existingPaths || !scannedFilesSet.add(normFile)) continue
+                        scannedFilesCount++
+                        val detected = runCatching { VideoSignatureDetector.detect(child) }
+                            .onFailure { Log.d(TAG, "Falha ao ler cabeçalho binário de arquivo") }
+                            .getOrNull() ?: continue
+                        val disguised = VideoSignatureDetector.isDisguisedExtension(child.name)
+                        val uri = Uri.fromFile(child)
+                        val dateSec = child.lastModified() / 1000L
+                        val cachedMeta = metadataLookup?.invoke(uri, size, dateSec)
+                        found.add(
+                            VideoItem(
+                                uri = uri,
+                                displayName = child.name,
+                                mimeType = detected.mimeType,
+                                durationMs = cachedMeta?.durationMs ?: 0L,
+                                sizeBytes = size,
+                                dateAddedSec = dateSec,
+                                width = cachedMeta?.width ?: 0,
+                                height = cachedMeta?.height ?: 0,
+                                folderPath = dir.absolutePath,
+                                folderName = dir.name.ifBlank { "Arquivos" },
+                                isDisguisedBinary = disguised,
+                                detectedFormatLabel = detected.formatLabel
+                            )
+                        )
+                    }
+                }
+                for (sub in subDirs) {
+                    queue.addLast(sub to (depth + 1))
+                }
+            }
+            return found
+        }
+
+        private fun isRestrictedAndroidSubdir(dir: File): Boolean {
+            val lowerPath = dir.absolutePath.replace('\\', '/').lowercase(Locale.ROOT)
+            return lowerPath.endsWith("/android/data") ||
+                lowerPath.endsWith("/android/obb") ||
+                lowerPath.contains("/android/data/") ||
+                lowerPath.contains("/android/obb/")
+        }
+
+        private fun inferFormatLabelFromMime(mimeType: String?): String? {
+            return when (mimeType?.lowercase(Locale.ROOT)) {
+                "video/mp4" -> "MP4"
+                "video/x-matroska" -> "MKV"
+                "video/webm" -> "WebM"
+                "video/quicktime" -> "MOV"
+                "video/x-msvideo" -> "AVI"
+                "video/3gpp" -> "3GP"
+                "video/x-flv" -> "FLV"
+                "video/mp2t" -> "MPEG-TS"
+                "video/mpeg" -> "MPEG-PS"
+                "video/x-ms-wmv" -> "WMV"
+                "video/ogg" -> "OGV"
+                else -> null
+            }
+        }
 
         /**
          * Normaliza caminhos locais para deduplicação consistente entre MediaStore e descoberta binária.

@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var btnOverlayPermissionBanner: LinearLayout
     private lateinit var btnEmptyCloseAllPip: LinearLayout
     private lateinit var tvEmptyCloseAllPip: TextView
+    private lateinit var btnAllFilesHintBanner: LinearLayout
     private lateinit var videosProgress: ProgressBar
     private lateinit var videosGridView: GridView
     private lateinit var videosEmptyState: LinearLayout
@@ -206,6 +207,7 @@ class MainActivity : ComponentActivity() {
     private var selectedUris: MutableSet<String> = mutableSetOf()
     private var searchQuery: String = ""
     private var isHistoryOpen: Boolean = false
+    private var lastKnownAllFilesAccess: Boolean = false
     private var isPlayerOpen: Boolean = false
     private var currentVideoUri: Uri? = null
     private var currentVideoName: String = ""
@@ -350,6 +352,7 @@ class MainActivity : ComponentActivity() {
         updateViewModeIcon()
         updateOverlayBannerVisibility()
         updatePipCountUi(totalPipCount())
+        lastKnownAllFilesAccess = hasAllFilesAccess()
         refreshLibrary()
 
         val incomingAction = intent?.action
@@ -366,7 +369,10 @@ class MainActivity : ComponentActivity() {
         if (::fileManagerController.isInitialized && currentTab == MainTab.FOLDERS) {
             fileManagerController.onPermissionUpdated()
         }
-        refreshLibrary()
+        val currentAllFiles = hasAllFilesAccess()
+        val permissionJustChanged = currentAllFiles != lastKnownAllFilesAccess
+        lastKnownAllFilesAccess = currentAllFiles
+        refreshLibrary(force = permissionJustChanged)
         if (isHistoryOpen) renderHistoryScreen()
         else if (currentTab == MainTab.FAVORITES) renderFavoritesTab()
         updatePipCountUi(totalPipCount())
@@ -447,6 +453,7 @@ class MainActivity : ComponentActivity() {
         btnOverlayPermissionBanner = findViewById(R.id.btnOverlayPermissionBanner)
         btnEmptyCloseAllPip = findViewById(R.id.btnEmptyCloseAllPip)
         tvEmptyCloseAllPip = findViewById(R.id.tvEmptyCloseAllPip)
+        btnAllFilesHintBanner = findViewById(R.id.btnAllFilesHintBanner)
         videosProgress = findViewById(R.id.videosProgress)
         videosGridView = findViewById(R.id.videosGridView)
         videosEmptyState = findViewById(R.id.videosEmptyState)
@@ -696,6 +703,7 @@ class MainActivity : ComponentActivity() {
         btnSelectVideo.setOnClickListener { showSourceChooser(isMultiPip = false) }
         btnEmptyMultiPip.setOnClickListener { showSourceChooser(isMultiPip = true) }
         btnOverlayPermissionBanner.setOnClickListener { openOverlayPermissionSettings() }
+        btnAllFilesHintBanner.setOnClickListener { requestAllFilesAccess() }
         btnEmptyCloseAllPip.setOnClickListener { closeAllPipWindows() }
 
         btnVideosEmptyPrimary.setOnClickListener {
@@ -813,8 +821,19 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshLibrary(force: Boolean = false) {
         videosProgress.visibility = View.VISIBLE
+        val hasAccess = hasAllFilesAccess()
+        lastKnownAllFilesAccess = hasAccess
         ioScope.launch {
-            val loaded = libraryRepository.loadVideos(hasAllFilesAccess(), force = force)
+            val loaded = libraryRepository.loadVideos(
+                hasAllFilesAccess = hasAccess,
+                force = force,
+                onPreliminaryResults = { quickList ->
+                    ioScope.launch(Dispatchers.Main) {
+                        allLibraryVideos = quickList
+                        renderLibrary()
+                    }
+                }
+            )
             withContext(Dispatchers.Main) {
                 videosProgress.visibility = View.GONE
                 allLibraryVideos = loaded
@@ -849,12 +868,15 @@ class MainActivity : ComponentActivity() {
             val q = searchQuery.trim().lowercase(Locale.ROOT)
             allLibraryVideos.filter {
                 it.displayName.lowercase(Locale.ROOT).contains(q) ||
-                    it.folderName.lowercase(Locale.ROOT).contains(q)
+                    it.folderName.lowercase(Locale.ROOT).contains(q) ||
+                    it.detectedFormatLabel?.lowercase(Locale.ROOT)?.contains(q) == true ||
+                    (q == "bin" && it.isDisguisedBinary)
             }
         }
         visibleLibraryVideos = VideoLibraryRepository.sortVideos(filtered, prefs.sortOrder)
 
         val count = allLibraryVideos.size
+        btnAllFilesHintBanner.visibility = if (!hasAllFilesAccess() && count > 0) View.VISIBLE else View.GONE
         tvVideosSubtitle.text = if (count == 1) {
             getString(R.string.videos_count_format, 1)
         } else {

@@ -14,14 +14,20 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ContinueWatchingAndDiagnosticsTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private lateinit var context: Context
 
@@ -212,5 +218,52 @@ class ContinueWatchingAndDiagnosticsTest {
         assertNotNull(navFavorites)
         val bottomNavRow = navVideos.parent as ViewGroup
         assertEquals(3, bottomNavRow.childCount)
+        assertNotNull(root.findViewById<View>(R.id.btnAllFilesHintBanner))
+    }
+
+    @Test
+    fun scansSubfoldersCustomFoldersAndRootForRenamedAndExtensionlessVideos() {
+        val storageRoot = tempFolder.newFolder("emulated_0")
+        val mp4Bytes = byteArrayOf(
+            0x00, 0x00, 0x00, 0x18,
+            'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+            'm'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte(), '2'.code.toByte(),
+            0x00, 0x00, 0x00, 0x00,
+            'i'.code.toByte(), 's'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+            'm'.code.toByte(), 'p'.code.toByte(), '4'.code.toByte(), '2'.code.toByte()
+        )
+        val mkvBytes = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte(), 0x01, 0x00) +
+            "matroska".toByteArray(Charsets.US_ASCII) + ByteArray(16)
+
+        val subDownload = File(storageRoot, "Download/Telegram").apply { mkdirs() }
+        val renamedShh = File(subDownload, "clipe.shhshs").apply { writeBytes(mp4Bytes) }
+        val alreadyIndexed = File(subDownload, "indexado.shhshs").apply { writeBytes(mp4Bytes) }
+        File(subDownload, "notas.txt").writeText("isso definitivamente nao e um video")
+
+        val customDir = File(storageRoot, "PastaPrivada/Sub").apply { mkdirs() }
+        val renamedNsh = File(customDir, "arquivo.nshsh").apply { writeBytes(mkvBytes) }
+
+        val rootNoExt = File(storageRoot, "video_sem_extensao").apply { writeBytes(mp4Bytes) }
+
+        // Diretórios que devem ser ignorados
+        File(storageRoot, ".thumbnails").apply { mkdirs() }.let {
+            File(it, "thumb_fake.bin").writeBytes(mp4Bytes)
+        }
+        File(storageRoot, "Android/data/com.other").apply { mkdirs() }.let {
+            File(it, "private.bin").writeBytes(mp4Bytes)
+        }
+
+        val existingPaths = setOfNotNull(VideoLibraryRepository.normalizePath(alreadyIndexed.absolutePath))
+        val found = VideoLibraryRepository.scanRootsForBinaryVideos(
+            roots = listOf(File(storageRoot, "Download"), storageRoot),
+            existingPaths = existingPaths
+        )
+
+        val foundNames = found.map { it.displayName }.toSet()
+        assertEquals(setOf("clipe.shhshs", "arquivo.nshsh", "video_sem_extensao"), foundNames)
+        assertTrue(found.all { it.isDisguisedBinary })
+        assertEquals("MP4", found.first { it.displayName == "clipe.shhshs" }.detectedFormatLabel)
+        assertEquals("MKV", found.first { it.displayName == "arquivo.nshsh" }.detectedFormatLabel)
+        assertTrue(renamedShh.exists() && renamedNsh.exists() && rootNoExt.exists())
     }
 }
