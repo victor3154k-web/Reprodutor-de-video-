@@ -1,5 +1,5 @@
 {
-  "name": "MediaDoc Player",
+  "name": "Doc luar",
   "description": "Reprodutor de vídeos locais com 3 motores (ExoPlayer Hardware, ExoPlayer + FFmpeg e Chrome via IntentDispatcher/Content com fallback HTTP) e Multi-PiP redimensionável simultâneo.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

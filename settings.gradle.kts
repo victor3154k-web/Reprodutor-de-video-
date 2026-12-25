@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "MediaDoc Player"
+rootProject.name = "Doc luar"
 
 include(":app")

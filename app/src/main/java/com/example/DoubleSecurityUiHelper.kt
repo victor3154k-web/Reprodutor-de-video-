@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -25,6 +26,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.example.DoubleSecurityStore.LockMethod
+import java.util.concurrent.Executors
 
 /**
  * Interface completa do recurso **Segurança dobrada** (estilo One UI 6/7):
@@ -36,6 +38,9 @@ import com.example.DoubleSecurityStore.LockMethod
  * - Controlador da tela de bloqueio exibida **somente na abertura do app**.
  */
 internal object DoubleSecurityUiHelper {
+
+    private val cryptoExecutor = Executors.newSingleThreadExecutor()
+    private val uiHandler = Handler(Looper.getMainLooper())
 
     fun showSetupSheet(
         activity: Activity,
@@ -132,9 +137,12 @@ internal object DoubleSecurityUiHelper {
                 }
             )
 
-            // 2. Biometria
+            // 2. Biometria (múltiplos rótulos + atalho para cadastrar nova biometria no aparelho)
             val bioAvailability = BiometricAuthHelper.checkAvailability(activity)
+            val bioProfiles = store.getBiometricProfiles()
             val bioSubtitle = when {
+                store.isBiometricEnabled && bioProfiles.isNotEmpty() ->
+                    activity.getString(R.string.security_bio_profiles_count_format, bioProfiles.size)
                 store.isBiometricEnabled -> activity.getString(R.string.security_method_bio_active)
                 bioAvailability == BiometricAuthHelper.Availability.AVAILABLE ->
                     activity.getString(R.string.security_method_bio_desc)
@@ -149,40 +157,15 @@ internal object DoubleSecurityUiHelper {
                 selected = store.isBiometricEnabled,
                 valueText = if (store.isBiometricEnabled) activity.getString(R.string.security_badge_on) else null,
                 onClick = {
-                    if (store.isBiometricEnabled) {
-                        verifyCurrentIfProtected(activity, store) {
-                            store.disableBiometric()
-                            Toast.makeText(activity, R.string.security_method_removed_toast, Toast.LENGTH_SHORT).show()
+                    showBiometricManagerSheet(
+                        activity = activity,
+                        store = store,
+                        onChanged = {
                             onStateChanged()
                             renderSheet()
-                        }
-                    } else {
-                        if (bioAvailability != BiometricAuthHelper.Availability.AVAILABLE) {
-                            Toast.makeText(activity, bioSubtitle, Toast.LENGTH_LONG).show()
-                            renderSheet()
-                        } else {
-                            verifyCurrentIfProtected(activity, store) {
-                                BiometricAuthHelper.authenticate(
-                                    activity = activity,
-                                    title = activity.getString(R.string.security_bio_prompt_title),
-                                    subtitle = activity.getString(R.string.security_bio_setup_subtitle),
-                                    cancelLabel = activity.getString(R.string.cancel_button),
-                                    onSuccess = {
-                                        store.isBiometricEnabled = true
-                                        store.isEnabled = true
-                                        Toast.makeText(activity, R.string.security_bio_enabled_toast, Toast.LENGTH_SHORT).show()
-                                        onStateChanged()
-                                        renderSheet()
-                                    },
-                                    onError = { msg ->
-                                        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
-                                        renderSheet()
-                                    },
-                                    onCancel = { renderSheet() }
-                                )
-                            }
-                        }
-                    }
+                        },
+                        onBack = { renderSheet() }
+                    )
                 }
             )
 
@@ -249,7 +232,7 @@ internal object DoubleSecurityUiHelper {
         onChange: () -> Unit,
         onDisable: () -> Unit
     ) {
-        OneUiBottomSheet(activity, title)
+        val sheet = OneUiBottomSheet(activity, title)
             .addOption(
                 title = changeLabel,
                 iconRes = R.drawable.ic_lock,
@@ -260,7 +243,202 @@ internal object DoubleSecurityUiHelper {
                 iconRes = R.drawable.ic_close,
                 onClick = onDisable
             )
-            .show()
+        sheet.show()
+    }
+
+    /**
+     * Painel para gerenciar múltiplas biometrias vinculadas e abrir diretamente a tela
+     * nativa do Android para cadastrar digitais/rostos ainda não registrados no dispositivo.
+     */
+    private fun showBiometricManagerSheet(
+        activity: Activity,
+        store: DoubleSecurityStore,
+        onChanged: () -> Unit,
+        onBack: () -> Unit
+    ) {
+        val bioAvailability = BiometricAuthHelper.checkAvailability(activity)
+        val profiles = store.getBiometricProfiles()
+        val sheet = OneUiBottomSheet(
+            activity,
+            activity.getString(R.string.security_method_bio_title),
+            activity.getString(R.string.security_bio_manager_subtitle)
+        )
+
+        if (store.isBiometricEnabled || profiles.isNotEmpty()) {
+            sheet.addSectionHeader(activity.getString(R.string.security_bio_section_saved))
+            if (profiles.isEmpty()) {
+                sheet.addOption(
+                    title = activity.getString(R.string.security_bio_default_profile),
+                    subtitle = activity.getString(R.string.security_bio_profile_row_desc),
+                    iconRes = R.drawable.ic_fingerprint,
+                    selected = true,
+                    onClick = {
+                        verifyCurrentIfProtected(activity, store) {
+                            store.disableBiometric()
+                            Toast.makeText(activity, R.string.security_method_removed_toast, Toast.LENGTH_SHORT).show()
+                            onChanged()
+                        }
+                    }
+                )
+            } else {
+                profiles.forEach { profile ->
+                    sheet.addOption(
+                        title = profile.label,
+                        subtitle = activity.getString(R.string.security_bio_profile_row_desc),
+                        iconRes = R.drawable.ic_fingerprint,
+                        selected = true,
+                        onClick = {
+                            verifyCurrentIfProtected(activity, store) {
+                                store.removeBiometricProfile(profile.id)
+                                Toast.makeText(activity, R.string.security_bio_profile_removed_toast, Toast.LENGTH_SHORT).show()
+                                onChanged()
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        // Adicionar nova biometria vinculada (confirma no sensor oficial do Android)
+        if (bioAvailability == BiometricAuthHelper.Availability.AVAILABLE) {
+            sheet.addOption(
+                title = activity.getString(R.string.security_bio_add_profile_title),
+                subtitle = activity.getString(R.string.security_bio_add_profile_desc),
+                iconRes = R.drawable.ic_add,
+                onClick = {
+                    verifyCurrentIfProtected(activity, store) {
+                        showAddBiometricLabelDialog(
+                            activity = activity,
+                            store = store,
+                            onAdded = { onChanged() },
+                            onCancel = { showBiometricManagerSheet(activity, store, onChanged, onBack) }
+                        )
+                    }
+                }
+            )
+        }
+
+        // Atalho direto para cadastrar uma biometria ainda não registrada no dispositivo
+        if (bioAvailability != BiometricAuthHelper.Availability.NO_HARDWARE) {
+            sheet.addOption(
+                title = activity.getString(R.string.security_bio_enroll_title),
+                subtitle = activity.getString(R.string.security_bio_enroll_desc),
+                iconRes = R.drawable.ic_settings,
+                onClick = {
+                    val opened = BiometricAuthHelper.openBiometricEnrollment(activity)
+                    val toastRes = if (opened) {
+                        R.string.security_bio_enroll_opened_toast
+                    } else {
+                        R.string.security_bio_enroll_unavailable
+                    }
+                    Toast.makeText(activity, toastRes, Toast.LENGTH_LONG).show()
+                }
+            )
+        } else {
+            sheet.addInfoRow(
+                activity.getString(R.string.security_method_bio_title),
+                activity.getString(R.string.security_bio_no_hardware)
+            )
+        }
+
+        if (store.isBiometricEnabled) {
+            sheet.addOption(
+                title = activity.getString(R.string.security_action_disable_method),
+                iconRes = R.drawable.ic_close,
+                onClick = {
+                    verifyCurrentIfProtected(activity, store) {
+                        store.disableBiometric()
+                        Toast.makeText(activity, R.string.security_method_removed_toast, Toast.LENGTH_SHORT).show()
+                        onChanged()
+                    }
+                }
+            )
+        }
+
+        sheet.addInfoRow(
+            activity.getString(R.string.security_bio_system_note_title),
+            activity.getString(R.string.security_bio_system_note_body)
+        )
+        sheet.show()
+    }
+
+    private fun showAddBiometricLabelDialog(
+        activity: Activity,
+        store: DoubleSecurityStore,
+        onAdded: () -> Unit,
+        onCancel: () -> Unit
+    ) {
+        val density = activity.resources.displayMetrics.density
+        val dialog = buildSecureCardDialog(activity)
+        val root = createDialogCard(activity, density)
+
+        root.addView(makeTitle(activity, activity.getString(R.string.security_bio_add_dialog_title)))
+        root.addView(makeSubtitle(activity, activity.getString(R.string.security_bio_add_dialog_desc), density))
+
+        val etLabel = EditText(activity).apply {
+            hint = activity.getString(R.string.security_bio_add_dialog_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            isSingleLine = true
+            minHeight = (48 * density).toInt()
+            setBackgroundResource(R.drawable.bg_search_bar)
+            setTextColor(ContextCompat.getColor(activity, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(activity, R.color.text_tertiary))
+            val hp = (14 * density).toInt()
+            setPadding(hp, (10 * density).toInt(), hp, (10 * density).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (10 * density).toInt()
+            }
+        }
+        val tvError = makeErrorText(activity, density)
+        root.addView(etLabel)
+        root.addView(tvError)
+
+        val btnRow = makeActionRow(
+            activity = activity,
+            density = density,
+            negativeLabel = activity.getString(R.string.cancel_button),
+            positiveLabel = activity.getString(R.string.security_save_button),
+            onNegative = {
+                dialog.dismiss()
+                onCancel()
+            },
+            onPositive = {
+                val label = etLabel.text?.toString().orEmpty().trim()
+                if (label.isEmpty()) {
+                    tvError.text = activity.getString(R.string.security_bio_label_empty)
+                    tvError.visibility = View.VISIBLE
+                    return@makeActionRow
+                }
+                dialog.dismiss()
+                BiometricAuthHelper.authenticate(
+                    activity = activity,
+                    title = activity.getString(R.string.security_bio_prompt_title),
+                    subtitle = label,
+                    cancelLabel = activity.getString(R.string.cancel_button),
+                    onSuccess = {
+                        val added = store.addBiometricProfile(label)
+                        if (added == null) {
+                            Toast.makeText(activity, R.string.security_bio_limit_reached, Toast.LENGTH_LONG).show()
+                        } else {
+                            store.isEnabled = true
+                            Toast.makeText(activity, R.string.security_bio_profile_added_toast, Toast.LENGTH_SHORT).show()
+                        }
+                        onAdded()
+                    },
+                    onError = { msg ->
+                        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                        onCancel()
+                    },
+                    onCancel = onCancel
+                )
+            }
+        )
+        root.addView(btnRow)
+        dialog.setContentView(root)
+        dialog.show()
     }
 
     private fun verifyCurrentIfProtected(
@@ -378,13 +556,15 @@ internal object DoubleSecurityUiHelper {
         root.addView(etConfirm)
         root.addView(tvError)
 
+        var busy = false
         val btnRow = makeActionRow(
             activity = activity,
             density = density,
             negativeLabel = activity.getString(R.string.cancel_button),
             positiveLabel = activity.getString(R.string.security_save_button),
-            onNegative = { dialog.dismiss() },
+            onNegative = { if (!busy) dialog.dismiss() },
             onPositive = {
+                if (busy) return@makeActionRow
                 val p1 = etFirst.text?.toString().orEmpty()
                 val p2 = etConfirm.text?.toString().orEmpty()
                 when {
@@ -397,12 +577,22 @@ internal object DoubleSecurityUiHelper {
                         tvError.visibility = View.VISIBLE
                     }
                     else -> {
-                        store.setPassword(p1)
-                        etFirst.setText("")
-                        etConfirm.setText("")
-                        dialog.dismiss()
-                        Toast.makeText(activity, R.string.security_password_saved_toast, Toast.LENGTH_SHORT).show()
-                        onSaved()
+                        busy = true
+                        tvError.text = activity.getString(R.string.security_saving)
+                        tvError.setTextColor(ContextCompat.getColor(activity, R.color.accent_primary))
+                        tvError.visibility = View.VISIBLE
+                        cryptoExecutor.execute {
+                            store.setPassword(p1)
+                            uiHandler.post {
+                                busy = false
+                                if (activity.isFinishing || activity.isDestroyed) return@post
+                                etFirst.setText("")
+                                etConfirm.setText("")
+                                if (dialog.isShowing) dialog.dismiss()
+                                Toast.makeText(activity, R.string.security_password_saved_toast, Toast.LENGTH_SHORT).show()
+                                onSaved()
+                            }
+                        }
                     }
                 }
             }
@@ -430,34 +620,48 @@ internal object DoubleSecurityUiHelper {
         root.addView(etPassword)
         root.addView(tvError)
 
+        var busy = false
         val btnRow = makeActionRow(
             activity = activity,
             density = density,
             negativeLabel = activity.getString(R.string.cancel_button),
             positiveLabel = activity.getString(R.string.security_confirm_button),
-            onNegative = { dialog.dismiss() },
+            onNegative = { if (!busy) dialog.dismiss() },
             onPositive = {
+                if (busy) return@makeActionRow
                 val lockout = store.remainingLockoutMs()
                 if (lockout > 0L) {
                     val sec = ((lockout + 999L) / 1000L).toInt()
+                    tvError.setTextColor(ContextCompat.getColor(activity, R.color.danger_red))
                     tvError.text = activity.getString(R.string.security_lockout_format, sec)
                     tvError.visibility = View.VISIBLE
                     return@makeActionRow
                 }
                 val candidate = etPassword.text?.toString().orEmpty()
-                if (store.verifyPassword(candidate)) {
-                    etPassword.setText("")
-                    dialog.dismiss()
-                    onVerified()
-                } else {
-                    etPassword.setText("")
-                    val waitMs = store.recordFailedAttempt()
-                    tvError.text = if (waitMs > 0L) {
-                        activity.getString(R.string.security_lockout_format, ((waitMs + 999L) / 1000L).toInt())
-                    } else {
-                        activity.getString(R.string.security_wrong_password)
+                busy = true
+                tvError.setTextColor(ContextCompat.getColor(activity, R.color.accent_primary))
+                tvError.text = activity.getString(R.string.security_verifying)
+                tvError.visibility = View.VISIBLE
+                cryptoExecutor.execute {
+                    val ok = store.verifyPassword(candidate)
+                    val waitMs = if (ok) 0L else store.recordFailedAttempt()
+                    uiHandler.post {
+                        busy = false
+                        if (activity.isFinishing || activity.isDestroyed) return@post
+                        etPassword.setText("")
+                        if (ok) {
+                            if (dialog.isShowing) dialog.dismiss()
+                            onVerified()
+                        } else {
+                            tvError.setTextColor(ContextCompat.getColor(activity, R.color.danger_red))
+                            tvError.text = if (waitMs > 0L) {
+                                activity.getString(R.string.security_lockout_format, ((waitMs + 999L) / 1000L).toInt())
+                            } else {
+                                activity.getString(R.string.security_wrong_password)
+                            }
+                            tvError.visibility = View.VISIBLE
+                        }
                     }
-                    tvError.visibility = View.VISIBLE
                 }
             }
         )
@@ -488,28 +692,44 @@ internal object DoubleSecurityUiHelper {
         }
 
         var firstPattern: List<Int>? = null
+        var busy = false
         patternView.onPatternComplete = { drawn ->
-            val normalized = DoubleSecurityStore.normalizePattern(drawn)
-            if (!DoubleSecurityStore.isValidPattern(normalized)) {
-                tvError.text = activity.getString(R.string.security_pattern_too_short)
-                tvError.visibility = View.VISIBLE
-                patternView.showError()
-            } else if (firstPattern == null) {
-                firstPattern = normalized
-                tvError.visibility = View.GONE
-                tvSub.text = activity.getString(R.string.security_pattern_draw_confirm)
-                patternView.clearPattern()
-            } else if (firstPattern == normalized) {
-                store.setPattern(normalized)
-                dialog.dismiss()
-                Toast.makeText(activity, R.string.security_pattern_saved_toast, Toast.LENGTH_SHORT).show()
-                onSaved()
-            } else {
-                tvError.text = activity.getString(R.string.security_pattern_mismatch)
-                tvError.visibility = View.VISIBLE
-                firstPattern = null
-                tvSub.text = activity.getString(R.string.security_pattern_draw_first)
-                patternView.showError()
+            if (!busy) {
+                val normalized = DoubleSecurityStore.normalizePattern(drawn)
+                if (!DoubleSecurityStore.isValidPattern(normalized)) {
+                    tvError.setTextColor(ContextCompat.getColor(activity, R.color.danger_red))
+                    tvError.text = activity.getString(R.string.security_pattern_too_short)
+                    tvError.visibility = View.VISIBLE
+                    patternView.showError()
+                } else if (firstPattern == null) {
+                    firstPattern = normalized
+                    tvError.visibility = View.GONE
+                    tvSub.text = activity.getString(R.string.security_pattern_draw_confirm)
+                    patternView.clearPattern()
+                } else if (firstPattern == normalized) {
+                    busy = true
+                    patternView.isEnabled = false
+                    tvError.setTextColor(ContextCompat.getColor(activity, R.color.accent_primary))
+                    tvError.text = activity.getString(R.string.security_saving)
+                    tvError.visibility = View.VISIBLE
+                    cryptoExecutor.execute {
+                        store.setPattern(normalized)
+                        uiHandler.post {
+                            busy = false
+                            if (activity.isFinishing || activity.isDestroyed) return@post
+                            if (dialog.isShowing) dialog.dismiss()
+                            Toast.makeText(activity, R.string.security_pattern_saved_toast, Toast.LENGTH_SHORT).show()
+                            onSaved()
+                        }
+                    }
+                } else {
+                    tvError.setTextColor(ContextCompat.getColor(activity, R.color.danger_red))
+                    tvError.text = activity.getString(R.string.security_pattern_mismatch)
+                    tvError.visibility = View.VISIBLE
+                    firstPattern = null
+                    tvSub.text = activity.getString(R.string.security_pattern_draw_first)
+                    patternView.showError()
+                }
             }
         }
 
@@ -519,7 +739,7 @@ internal object DoubleSecurityUiHelper {
         root.addView(tvError)
 
         val cancelBtn = makeTextButton(activity, activity.getString(R.string.cancel_button), primary = false) {
-            dialog.dismiss()
+            if (!busy) dialog.dismiss()
         }
         root.addView(cancelBtn)
 
@@ -550,25 +770,46 @@ internal object DoubleSecurityUiHelper {
             }
         }
 
+        var busy = false
         patternView.onPatternComplete = { drawn ->
-            val lockout = store.remainingLockoutMs()
-            if (lockout > 0L) {
-                val sec = ((lockout + 999L) / 1000L).toInt()
-                tvError.text = activity.getString(R.string.security_lockout_format, sec)
-                tvError.visibility = View.VISIBLE
-                patternView.showError()
-            } else if (store.verifyPattern(drawn)) {
-                dialog.dismiss()
-                onVerified()
-            } else {
-                val waitMs = store.recordFailedAttempt()
-                tvError.text = if (waitMs > 0L) {
-                    activity.getString(R.string.security_lockout_format, ((waitMs + 999L) / 1000L).toInt())
+            if (!busy) {
+                val lockout = store.remainingLockoutMs()
+                if (lockout > 0L) {
+                    val sec = ((lockout + 999L) / 1000L).toInt()
+                    tvError.setTextColor(ContextCompat.getColor(activity, R.color.danger_red))
+                    tvError.text = activity.getString(R.string.security_lockout_format, sec)
+                    tvError.visibility = View.VISIBLE
+                    patternView.showError()
                 } else {
-                    activity.getString(R.string.security_wrong_pattern)
+                    busy = true
+                    patternView.isEnabled = false
+                    tvError.setTextColor(ContextCompat.getColor(activity, R.color.accent_primary))
+                    tvError.text = activity.getString(R.string.security_verifying)
+                    tvError.visibility = View.VISIBLE
+                    val snapshot = drawn.toList()
+                    cryptoExecutor.execute {
+                        val ok = store.verifyPattern(snapshot)
+                        val waitMs = if (ok) 0L else store.recordFailedAttempt()
+                        uiHandler.post {
+                            busy = false
+                            patternView.isEnabled = true
+                            if (activity.isFinishing || activity.isDestroyed) return@post
+                            if (ok) {
+                                if (dialog.isShowing) dialog.dismiss()
+                                onVerified()
+                            } else {
+                                tvError.setTextColor(ContextCompat.getColor(activity, R.color.danger_red))
+                                tvError.text = if (waitMs > 0L) {
+                                    activity.getString(R.string.security_lockout_format, ((waitMs + 999L) / 1000L).toInt())
+                                } else {
+                                    activity.getString(R.string.security_wrong_pattern)
+                                }
+                                tvError.visibility = View.VISIBLE
+                                patternView.showError()
+                            }
+                        }
+                    }
                 }
-                tvError.visibility = View.VISIBLE
-                patternView.showError()
             }
         }
 
@@ -734,8 +975,11 @@ internal object DoubleSecurityUiHelper {
 
         private val inputsContainer: LinearLayout = overlayRoot.findViewById(R.id.lockInputsContainer)
         private val tvPrompt: TextView = overlayRoot.findViewById(R.id.tvLockPrompt)
+        private val verifyingRow: LinearLayout = overlayRoot.findViewById(R.id.lockVerifyingRow)
         private val tvError: TextView = overlayRoot.findViewById(R.id.tvLockError)
+        private val bioContainer: LinearLayout = overlayRoot.findViewById(R.id.lockBioContainer)
         private val btnBio: LinearLayout = overlayRoot.findViewById(R.id.btnLockBiometricTrigger)
+        private val tvBioProfilesHint: TextView = overlayRoot.findViewById(R.id.tvLockBioProfilesHint)
         private val patternContainer: LinearLayout = overlayRoot.findViewById(R.id.lockPatternContainer)
         private val patternView: PatternLockView = overlayRoot.findViewById(R.id.lockPatternView)
         private val passwordContainer: LinearLayout = overlayRoot.findViewById(R.id.lockPasswordContainer)
@@ -757,6 +1001,8 @@ internal object DoubleSecurityUiHelper {
         private var availableMethods: List<LockMethod> = emptyList()
         private var selectedMethod: LockMethod? = null
         private var passwordVisible = false
+        private var isVerifying = false
+        private var verifyRequestId = 0
         private var isSuccessAnimating = false
         private var isOpenReleaseAnimating = false
         private var lockoutTimer: CountDownTimer? = null
@@ -793,6 +1039,8 @@ internal object DoubleSecurityUiHelper {
                 completeUnlock()
                 return
             }
+            isVerifying = false
+            verifyRequestId++
             isSuccessAnimating = false
             isOpenReleaseAnimating = false
             overlayRoot.alpha = 1f
@@ -800,6 +1048,7 @@ internal object DoubleSecurityUiHelper {
             mainShell.visibility = View.INVISIBLE
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
+            verifyingRow.visibility = View.GONE
             successContainer.visibility = View.GONE
             lockoutCard.visibility = View.GONE
             inputsContainer.visibility = View.VISIBLE
@@ -811,16 +1060,19 @@ internal object DoubleSecurityUiHelper {
 
             val remaining = store.remainingLockoutMs()
             if (remaining > 0L) {
-                renderMethodInputs(initialMethod, autoTriggerBiometric = false)
+                renderMethodInputs(initialMethod)
                 startLockoutCountdown(remaining, shake = false)
             } else {
-                renderMethodInputs(initialMethod, autoTriggerBiometric = true)
+                // Nunca dispara o prompt biométrico automaticamente: o usuário toca em "Entrar com biometria".
+                renderMethodInputs(initialMethod)
             }
         }
 
         fun isShowing(): Boolean = overlayRoot.visibility == View.VISIBLE
 
         fun cancelTimers() {
+            verifyRequestId++
+            isVerifying = false
             lockoutTimer?.cancel()
             lockoutTimer = null
             openAnimTimer?.cancel()
@@ -833,6 +1085,7 @@ internal object DoubleSecurityUiHelper {
             overlayRoot.animate().cancel()
             lockCard.animate().cancel()
             successIconBg.animate().cancel()
+            verifyingRow.animate().cancel()
         }
 
         private fun configureMethodSelector() {
@@ -851,7 +1104,7 @@ internal object DoubleSecurityUiHelper {
 
         private fun selectMethod(method: LockMethod, userInitiated: Boolean) {
             if (method !in availableMethods) return
-            if (isSuccessAnimating || isOpenReleaseAnimating) return
+            if (isVerifying || isSuccessAnimating || isOpenReleaseAnimating) return
             if (store.remainingLockoutMs() > 0L) return
             if (userInitiated && selectedMethod == method) return
 
@@ -860,7 +1113,8 @@ internal object DoubleSecurityUiHelper {
             selectedMethod = method
             updateMethodSelectorStyles()
             tvError.visibility = View.GONE
-            renderMethodInputs(method, autoTriggerBiometric = (method == LockMethod.BIOMETRIC))
+            verifyingRow.visibility = View.GONE
+            renderMethodInputs(method)
         }
 
         private fun updateMethodSelectorStyles() {
@@ -885,17 +1139,25 @@ internal object DoubleSecurityUiHelper {
             label.setTextColor(if (active) accent else normal)
         }
 
-        private fun renderMethodInputs(method: LockMethod, autoTriggerBiometric: Boolean) {
-            btnBio.visibility = View.GONE
+        private fun renderMethodInputs(method: LockMethod) {
+            bioContainer.visibility = View.GONE
             patternContainer.visibility = View.GONE
             passwordContainer.visibility = View.GONE
+            verifyingRow.visibility = View.GONE
             tvError.visibility = View.GONE
 
             val targetView: View = when (method) {
                 LockMethod.BIOMETRIC -> {
                     ivIcon.setImageResource(R.drawable.ic_fingerprint)
                     tvPrompt.setText(R.string.security_lock_prompt_bio)
-                    btnBio
+                    val profilesCount = store.getBiometricProfiles().size
+                    if (profilesCount > 1) {
+                        tvBioProfilesHint.text = activity.getString(R.string.security_bio_profiles_hint_format, profilesCount)
+                        tvBioProfilesHint.visibility = View.VISIBLE
+                    } else {
+                        tvBioProfilesHint.visibility = View.GONE
+                    }
+                    bioContainer
                 }
                 LockMethod.PATTERN -> {
                     ivIcon.setImageResource(R.drawable.ic_pattern)
@@ -912,16 +1174,12 @@ internal object DoubleSecurityUiHelper {
             }
             targetView.visibility = View.VISIBLE
             targetView.alpha = 0f
-            targetView.translationY = 14f
+            targetView.translationY = 12f
             targetView.animate()
                 .alpha(1f)
                 .translationY(0f)
-                .setDuration(200L)
+                .setDuration(180L)
                 .start()
-
-            if (method == LockMethod.BIOMETRIC && autoTriggerBiometric && store.remainingLockoutMs() == 0L) {
-                triggerBiometric()
-            }
         }
 
         private fun methodLabel(method: LockMethod): String {
@@ -933,7 +1191,7 @@ internal object DoubleSecurityUiHelper {
         }
 
         private fun triggerBiometric() {
-            if (isSuccessAnimating || isOpenReleaseAnimating) return
+            if (isVerifying || isSuccessAnimating || isOpenReleaseAnimating) return
             val remaining = store.remainingLockoutMs()
             if (remaining > 0L) {
                 startLockoutCountdown(remaining, shake = true)
@@ -951,41 +1209,81 @@ internal object DoubleSecurityUiHelper {
             )
         }
 
+        private fun setVerifyingUi(verifying: Boolean) {
+            isVerifying = verifying
+            if (verifying) {
+                tvError.visibility = View.GONE
+                verifyingRow.alpha = 0f
+                verifyingRow.visibility = View.VISIBLE
+                verifyingRow.animate().alpha(1f).setDuration(120L).start()
+                setControlsEnabled(false)
+            } else {
+                verifyingRow.animate().cancel()
+                verifyingRow.visibility = View.GONE
+                setControlsEnabled(true)
+            }
+        }
+
         private fun verifyPatternInput(drawn: List<Int>) {
-            if (isSuccessAnimating || isOpenReleaseAnimating) return
+            if (isVerifying || isSuccessAnimating || isOpenReleaseAnimating) return
             val remaining = store.remainingLockoutMs()
             if (remaining > 0L) {
                 patternView.showError()
                 startLockoutCountdown(remaining, shake = true)
                 return
             }
-            if (store.verifyPattern(drawn)) {
-                playSuccessLoadingThenUnlock()
-            } else {
-                patternView.showError()
-                handleWrongAttempt(R.string.security_wrong_pattern)
+            val requestId = ++verifyRequestId
+            val snapshot = drawn.toList()
+            patternView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            setVerifyingUi(true)
+
+            cryptoExecutor.execute {
+                val ok = store.verifyPattern(snapshot)
+                val waitMs = if (ok) 0L else store.recordFailedAttempt()
+                mainHandler.post {
+                    if (requestId != verifyRequestId || activity.isFinishing || activity.isDestroyed) return@post
+                    setVerifyingUi(false)
+                    if (ok) {
+                        patternView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        playSuccessLoadingThenUnlock()
+                    } else {
+                        patternView.showError()
+                        handleWrongAttemptResult(waitMs, R.string.security_wrong_pattern)
+                    }
+                }
             }
         }
 
         private fun verifyPasswordInput() {
-            if (isSuccessAnimating || isOpenReleaseAnimating) return
+            if (isVerifying || isSuccessAnimating || isOpenReleaseAnimating) return
             val remaining = store.remainingLockoutMs()
             if (remaining > 0L) {
                 startLockoutCountdown(remaining, shake = true)
                 return
             }
             val candidate = etPassword.text?.toString().orEmpty()
-            if (store.verifyPassword(candidate)) {
-                etPassword.setText("")
-                playSuccessLoadingThenUnlock()
-            } else {
-                etPassword.setText("")
-                handleWrongAttempt(R.string.security_wrong_password)
+            val requestId = ++verifyRequestId
+            btnUnlockPassword.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            setVerifyingUi(true)
+
+            cryptoExecutor.execute {
+                val ok = store.verifyPassword(candidate)
+                val waitMs = if (ok) 0L else store.recordFailedAttempt()
+                mainHandler.post {
+                    if (requestId != verifyRequestId || activity.isFinishing || activity.isDestroyed) return@post
+                    etPassword.setText("")
+                    setVerifyingUi(false)
+                    if (ok) {
+                        btnUnlockPassword.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        playSuccessLoadingThenUnlock()
+                    } else {
+                        handleWrongAttemptResult(waitMs, R.string.security_wrong_password)
+                    }
+                }
             }
         }
 
-        private fun handleWrongAttempt(defaultMsgRes: Int) {
-            val waitMs = store.recordFailedAttempt()
+        private fun handleWrongAttemptResult(waitMs: Long, defaultMsgRes: Int) {
             if (waitMs > 0L) {
                 startLockoutCountdown(waitMs, shake = true)
             } else {
@@ -1008,6 +1306,7 @@ internal object DoubleSecurityUiHelper {
             bioSignal = null
             padlockView.cancelAnimations()
             isOpenReleaseAnimating = false
+            verifyingRow.visibility = View.GONE
 
             val totalMs = store.lastLockoutDurationMs().coerceAtLeast(remainingMs).coerceAtLeast(1_000L)
             setControlsEnabled(false)
@@ -1073,7 +1372,7 @@ internal object DoubleSecurityUiHelper {
                     setControlsEnabled(true)
                     tvError.visibility = View.GONE
                     val method = selectedMethod ?: availableMethods.firstOrNull() ?: return
-                    renderMethodInputs(method, autoTriggerBiometric = false)
+                    renderMethodInputs(method)
                 }
             }.start()
         }
@@ -1209,8 +1508,8 @@ internal object DoubleSecurityUiHelper {
 
         companion object {
             private const val LOCKOUT_TICK_MS = 100L
-            private const val SUCCESS_CHECK_DELAY_MS = 520L
-            private const val SUCCESS_FINISH_DELAY_MS = 460L
+            private const val SUCCESS_CHECK_DELAY_MS = 380L
+            private const val SUCCESS_FINISH_DELAY_MS = 320L
         }
     }
 }

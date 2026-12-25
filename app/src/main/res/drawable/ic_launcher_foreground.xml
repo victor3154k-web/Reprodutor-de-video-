@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_video_player_fg_1797772701641"
+        android:drawable="@drawable/ic_doc_luar_logo"
         android:gravity="center" />
 </layer-list>

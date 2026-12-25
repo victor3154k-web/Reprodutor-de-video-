@@ -1792,33 +1792,50 @@
 
                 <!-- Método Biometria -->
                 <LinearLayout
-                    android:id="@+id/btnLockBiometricTrigger"
+                    android:id="@+id/lockBioContainer"
                     android:layout_width="match_parent"
-                    android:layout_height="52dp"
+                    android:layout_height="wrap_content"
                     android:layout_marginTop="18dp"
-                    android:background="@drawable/bg_primary_button"
-                    android:clickable="true"
-                    android:contentDescription="@string/security_bio_trigger_button"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:orientation="horizontal"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical"
                     android:visibility="gone">
 
-                    <ImageView
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:contentDescription="@null"
-                        android:src="@drawable/ic_fingerprint"
-                        android:tint="@color/text_on_accent" />
+                    <LinearLayout
+                        android:id="@+id/btnLockBiometricTrigger"
+                        android:layout_width="match_parent"
+                        android:layout_height="54dp"
+                        android:background="@drawable/bg_primary_button"
+                        android:clickable="true"
+                        android:contentDescription="@string/security_bio_trigger_button"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="horizontal">
+
+                        <ImageView
+                            android:layout_width="22dp"
+                            android:layout_height="22dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_fingerprint"
+                            android:tint="@color/text_on_accent" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="@string/security_bio_trigger_button"
+                            android:textColor="@color/text_on_accent"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
 
                     <TextView
+                        android:id="@+id/tvLockBioProfilesHint"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:text="@string/security_bio_trigger_button"
-                        android:textColor="@color/text_on_accent"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
+                        android:layout_marginTop="10dp"
+                        android:textColor="@color/text_tertiary"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <!-- Método Padrão 3×3 -->
@@ -1891,6 +1908,33 @@
                         android:text="@string/security_confirm_button"
                         android:textColor="@color/text_on_accent"
                         android:textSize="15sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Feedback instantâneo animado durante validação em background -->
+                <LinearLayout
+                    android:id="@+id/lockVerifyingRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <ProgressBar
+                        style="?android:attr/progressBarStyleSmall"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:indeterminate="true"
+                        android:indeterminateTint="@color/accent_primary" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="@string/security_verifying"
+                        android:textColor="@color/accent_primary"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 

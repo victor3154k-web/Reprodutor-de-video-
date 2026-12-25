@@ -1,11 +1,14 @@
 package com.example
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 
 /**
@@ -127,5 +130,38 @@ internal object BiometricAuthHelper {
             onError(activity.getString(R.string.security_bio_no_hardware))
         }
         return signal
+    }
+
+    /**
+     * Abre diretamente a tela nativa do Android para cadastrar uma nova digital ou biometria facial.
+     * Por segurança do próprio sistema operacional, apps de terceiros não armazenam biometrias brutas.
+     */
+    fun openBiometricEnrollment(activity: Activity): Boolean {
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add(
+                    Intent(Settings.ACTION_BIOMETRIC_ENROLL).apply {
+                        putExtra(
+                            Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,
+                            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                                BiometricManager.Authenticators.BIOMETRIC_WEAK
+                        )
+                    }
+                )
+            }
+            add(Intent(Settings.ACTION_SECURITY_SETTINGS))
+            add(Intent(Settings.ACTION_SETTINGS))
+        }
+        for (intent in candidates) {
+            try {
+                activity.startActivity(intent)
+                return true
+            } catch (_: ActivityNotFoundException) {
+                // Tenta a próxima tela do sistema
+            } catch (_: SecurityException) {
+                // Fallback para configurações gerais
+            }
+        }
+        return false
     }
 }

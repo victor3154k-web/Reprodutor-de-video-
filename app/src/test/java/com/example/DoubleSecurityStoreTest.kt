@@ -141,15 +141,40 @@ class DoubleSecurityStoreTest {
         assertNotNull("Expected etLockPassword in activity_main.xml", root.findViewById<View>(R.id.etLockPassword))
         assertNotNull("Expected btnLockBiometricTrigger in activity_main.xml", root.findViewById<View>(R.id.btnLockBiometricTrigger))
 
-        // Novos componentes: seletor livre de métodos ativos, carregamento pós-acerto e cadeado animado ao vivo
+        // Novos componentes: seletor livre de métodos ativos, carregamento pós-acerto, feedback instantâneo e cadeado animado ao vivo
         assertNotNull("Expected lockMethodSelectorScroll", root.findViewById<View>(R.id.lockMethodSelectorScroll))
         assertNotNull("Expected tabLockBio", root.findViewById<View>(R.id.tabLockBio))
         assertNotNull("Expected tabLockPattern", root.findViewById<View>(R.id.tabLockPattern))
         assertNotNull("Expected tabLockPassword", root.findViewById<View>(R.id.tabLockPassword))
+        assertNotNull("Expected lockBioContainer", root.findViewById<View>(R.id.lockBioContainer))
+        assertNotNull("Expected tvLockBioProfilesHint", root.findViewById<View>(R.id.tvLockBioProfilesHint))
+        assertNotNull("Expected lockVerifyingRow", root.findViewById<View>(R.id.lockVerifyingRow))
         assertNotNull("Expected lockoutCardContainer", root.findViewById<View>(R.id.lockoutCardContainer))
         assertNotNull("Expected lockoutPadlockView", root.findViewById<AnimatedPadlockView>(R.id.lockoutPadlockView))
         assertNotNull("Expected tvLockoutTimer", root.findViewById<View>(R.id.tvLockoutTimer))
         assertNotNull("Expected lockSuccessContainer", root.findViewById<View>(R.id.lockSuccessContainer))
         assertNotNull("Expected lockSuccessProgress", root.findViewById<View>(R.id.lockSuccessProgress))
+    }
+
+    @Test
+    fun `multiple biometric profiles can be added deduped and removed`() {
+        assertTrue(store.getBiometricProfiles().isEmpty())
+        val p1 = store.addBiometricProfile("Indicador direito")
+        val p2 = store.addBiometricProfile("Polegar esquerdo")
+        val dup = store.addBiometricProfile("indicador direito")
+
+        assertNotNull(p1)
+        assertNotNull(p2)
+        assertEquals(p1?.id, dup?.id)
+        assertTrue(store.isBiometricEnabled)
+        assertEquals(2, store.getBiometricProfiles().size)
+
+        store.removeBiometricProfile(p1!!.id)
+        assertEquals(1, store.getBiometricProfiles().size)
+        assertTrue("Biometric must stay enabled while another profile remains", store.isBiometricEnabled)
+
+        store.removeBiometricProfile(p2!!.id)
+        assertTrue(store.getBiometricProfiles().isEmpty())
+        assertFalse("Biometric must turn off when last profile is removed", store.isBiometricEnabled)
     }
 }

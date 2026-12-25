@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">MediaDoc Player</string>
+    <string name="app_name">Doc luar</string>
 
     <!-- Tabs de navegação inferior -->
     <string name="nav_videos">Vídeos</string>
@@ -438,20 +438,20 @@
     <string name="security_pattern_saved_toast">Padrão salvo com segurança.</string>
     <string name="security_verify_title">Confirmar identidade</string>
     <string name="security_step_format">Etapa %1$d de %2$d • %3$s</string>
-    <string name="security_lock_prompt_bio">Confirme sua biometria para abrir o MediaDoc Player.</string>
-    <string name="security_lock_prompt_pattern">Desenhe seu padrão para abrir o MediaDoc Player.</string>
-    <string name="security_lock_prompt_password">Digite sua senha para abrir o MediaDoc Player.</string>
+    <string name="security_lock_prompt_bio">Toque no botão abaixo para entrar com sua biometria.</string>
+    <string name="security_lock_prompt_pattern">Desenhe seu padrão para abrir o Doc luar.</string>
+    <string name="security_lock_prompt_password">Digite sua senha para abrir o Doc luar.</string>
     <string name="security_bio_prompt_title">Confirmar biometria</string>
     <string name="security_bio_setup_subtitle">Confirme sua biometria para ativar este método.</string>
     <string name="security_bio_prompt_subtitle">Use sua biometria para desbloquear o app.</string>
     <string name="security_bio_retry_later">Tentar depois</string>
-    <string name="security_bio_trigger_button">Usar biometria</string>
+    <string name="security_bio_trigger_button">Entrar com biometria</string>
     <string name="security_bio_enabled_toast">Biometria ativada.</string>
     <string name="security_bio_not_enrolled">Nenhuma biometria cadastrada nas configurações do aparelho.</string>
     <string name="security_bio_no_hardware">Este aparelho não possui sensor biométrico compatível.</string>
     <string name="security_bio_unavailable">Biometria indisponível no momento.</string>
     <string name="security_bio_try_again">Biometria não reconhecida. Tente novamente.</string>
-    <string name="security_bio_canceled">Verificação cancelada. Toque em Usar biometria para tentar novamente.</string>
+    <string name="security_bio_canceled">Verificação cancelada. Toque em Entrar com biometria para tentar novamente.</string>
     <string name="security_wrong_password">Senha incorreta. Tente novamente.</string>
     <string name="security_wrong_pattern">Padrão incorreto. Tente novamente.</string>
     <string name="security_lockout_format">Muitas tentativas incorretas. Aguarde %1$d s para tentar novamente.</string>
@@ -475,4 +475,27 @@
     <string name="cd_lockout_padlock_closed">Cadeado fechado aguardando liberação</string>
     <string name="cd_lockout_padlock_open">Cadeado aberto indicando liberação</string>
     <string name="cd_security_loading">Carregando aplicativo após desbloqueio</string>
+    <string name="security_verifying">Verificando…</string>
+    <string name="security_saving">Salvando…</string>
+    <string name="security_bio_profiles_count_format">%1$d biometria(s) vinculada(s) • toque para gerenciar ou adicionar</string>
+    <string name="security_bio_profiles_hint_format">%1$d biometrias vinculadas neste aparelho</string>
+    <string name="security_bio_manager_subtitle">Gerencie os rótulos das biometrias ou cadastre uma nova no aparelho.</string>
+    <string name="security_bio_section_saved">Biometrias vinculadas</string>
+    <string name="security_bio_default_profile">Biometria do aparelho</string>
+    <string name="security_bio_profile_row_desc">Vinculada ao sensor do aparelho • toque para remover</string>
+    <string name="security_bio_add_profile_title">Adicionar outra biometria</string>
+    <string name="security_bio_add_profile_desc">Dê um nome (ex.: Indicador direito, Polegar esquerdo, Rosto) e confirme no sensor.</string>
+    <string name="security_bio_add_dialog_title">Nome da biometria</string>
+    <string name="security_bio_add_dialog_desc">Escolha um rótulo para identificar esta biometria e confirme no sensor do aparelho.</string>
+    <string name="security_bio_add_dialog_hint">Ex.: Indicador direito, Rosto…</string>
+    <string name="security_bio_label_empty">Digite um nome para identificar esta biometria.</string>
+    <string name="security_bio_limit_reached">Limite máximo de biometrias vinculadas atingido.</string>
+    <string name="security_bio_profile_added_toast">Biometria adicionada com sucesso.</string>
+    <string name="security_bio_profile_removed_toast">Biometria removida.</string>
+    <string name="security_bio_enroll_title">Cadastrar nova biometria no aparelho</string>
+    <string name="security_bio_enroll_desc">Abre as configurações do Android para registrar uma digital ou rosto ainda não cadastrado.</string>
+    <string name="security_bio_enroll_unavailable">Não foi possível abrir o cadastro de biometria neste aparelho.</string>
+    <string name="security_bio_enroll_opened_toast">Após cadastrar no Android, volte aqui e toque em Adicionar outra biometria.</string>
+    <string name="security_bio_system_note_title">Aviso de segurança do Android</string>
+    <string name="security_bio_system_note_body">Por proteção do próprio sistema, nenhum app pode ler ou salvar digitais/rostos brutos diretamente. Novas biometrias sempre são registradas no Android e validadas pelo sensor oficial.</string>
 </resources>

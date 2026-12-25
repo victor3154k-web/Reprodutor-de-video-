@@ -738,7 +738,7 @@ internal object PlayerSheetsHelper {
                     resolution = resolution
                 )
                 val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("MediaDoc Diagnostico", report))
+                clipboard.setPrimaryClip(ClipData.newPlainText("Doc luar Diagnostico", report))
                 Toast.makeText(activity, R.string.diag_copied_toast, Toast.LENGTH_SHORT).show()
             }
         )

@@ -1,8 +1,8 @@
-# MediaDoc Player
+# Doc luar
 
 Reprodutor de vídeo Android (Kotlin + Views/XML, compatível com **Android 7.0 / API 24+**) com estética inspirada no **Samsung One UI 6/7**, suporte a múltiplos motores de reprodução, **Multi-PiP** em segundo plano, detecção binária de vídeos por *magic bytes*, fila persistente, legendas externas e controles de mídia na notificação e na tela bloqueada.
 
-Versão atual: **`1.0.alpha.15`** (`versionCode = 15`).
+Versão atual: **`1.0.beta.zero`** (`versionCode = 17`).
 
 ---
 
@@ -46,7 +46,9 @@ Versão atual: **`1.0.alpha.15`** (`versionCode = 15`).
   - Botão **“Segurança dobrada”** na faixa rápida da aba *Vídeos* e em *Configurações*.
   - Permite ativar 1, 2 ou os 3 métodos: **Números e letras** (senha alfanumérica, mín. 4 caracteres), **Biometria** (prompt nativo do sistema) e **Padrão** (grade 3×3, mín. 4 pontos com preenchimento automático de pontos intermediários colineares).
   - Na abertura do app (e ao confirmar identidade nas configurações), quando há mais de um método ativo, o usuário escolhe livremente **qual método ativo deseja usar** — sem exigir etapas sequenciais obrigatórias.
-  - Após acertar a credencial, exibe animação de carregamento e confirmação antes de revelar o app.
+  - Verificação e hash PBKDF2 executados em segundo plano (sem travar a interface) com indicador animado instantâneo (**“Verificando…”**) e transição suave de carregamento e confirmação ao acertar.
+  - **Biometria sob demanda**: nunca dispara o prompt automaticamente ao abrir o app; exibe o botão **“Entrar com biometria”** para o usuário iniciar quando quiser.
+  - **Múltiplas biometrias e atalho de cadastro no Android**: permite vincular e nomear múltiplos perfis biométricos no app (ex.: *Indicador direito*, *Polegar esquerdo*, *Rosto*) e abre diretamente a tela nativa de cadastro do Android (`ACTION_BIOMETRIC_ENROLL` / *Configurações de segurança*) para registrar digitais ou rostos ainda não cadastrados no aparelho. Por proteção do próprio Android, dados biométricos brutos nunca são lidos ou salvos dentro do app.
   - Em caso de 5 tentativas incorretas consecutivas, exibe um **cadeado animado com cronômetro e anel ao vivo** (de 30s até 5 min, bloqueando troca de método durante a pausa) e, ao zerar, executa uma **animação de 3 segundos com cadeado aberto** antes de liberar nova tentativa.
   - Bloqueio exclusivo na abertura fria do app: não bloqueia novamente ao girar a tela, alternar de aplicativo ou voltar de seletores/Chrome/Configurações.
   - Credenciais salvas apenas localmente como hash PBKDF2 com salt aleatório de 16 bytes (nunca em texto puro), comparação em tempo constante, exclusão automática do backup em nuvem/transferência (`mediadoc_security_prefs.xml`) e proteção contra captura de tela (`FLAG_SECURE`) durante desbloqueio/cadastro.

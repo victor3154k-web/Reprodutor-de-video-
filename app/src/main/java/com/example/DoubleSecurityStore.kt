@@ -8,6 +8,8 @@ import java.security.NoSuchAlgorithmException
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Armazenamento local seguro para o recurso **Segurança dobrada** (bloqueio somente na abertura do app).
@@ -26,6 +28,12 @@ internal class DoubleSecurityStore(
         PATTERN,
         PASSWORD
     }
+
+    data class BiometricProfile(
+        val id: String,
+        val label: String,
+        val addedAtMs: Long
+    )
 
     private data class DerivedCredential(
         val algorithm: String,
@@ -156,8 +164,74 @@ internal class DoubleSecurityStore(
         return MessageDigest.isEqual(expectedHash, computed)
     }
 
+    fun getBiometricProfiles(): List<BiometricProfile> {
+        val raw = prefs.getString(KEY_BIOMETRIC_PROFILES, null)
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val label = obj.optString("label").trim()
+                    val addedAt = obj.optLong("addedAtMs", 0L)
+                    if (id.isNotEmpty() && label.isNotEmpty()) {
+                        add(BiometricProfile(id = id, label = label, addedAtMs = addedAt))
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun addBiometricProfile(label: String): BiometricProfile? {
+        val cleaned = label.trim().take(MAX_BIO_LABEL_LENGTH)
+        if (cleaned.isEmpty()) return null
+        val current = getBiometricProfiles().toMutableList()
+        if (current.size >= MAX_BIO_PROFILES) return null
+        val existing = current.firstOrNull { it.label.equals(cleaned, ignoreCase = true) }
+        if (existing != null) {
+            isBiometricEnabled = true
+            return existing
+        }
+        val idBytes = ByteArray(8).also { secureRandom.nextBytes(it) }
+        val profile = BiometricProfile(
+            id = idBytes.joinToString("") { "%02x".format(it) },
+            label = cleaned,
+            addedAtMs = nowMs()
+        )
+        current.add(profile)
+        saveBiometricProfiles(current)
+        isBiometricEnabled = true
+        return profile
+    }
+
+    fun removeBiometricProfile(id: String) {
+        val current = getBiometricProfiles()
+        val updated = current.filterNot { it.id == id }
+        saveBiometricProfiles(updated)
+        if (updated.isEmpty()) {
+            disableBiometric()
+        }
+    }
+
+    private fun saveBiometricProfiles(profiles: List<BiometricProfile>) {
+        val array = JSONArray()
+        profiles.forEach { profile ->
+            array.put(
+                JSONObject()
+                    .put("id", profile.id)
+                    .put("label", profile.label)
+                    .put("addedAtMs", profile.addedAtMs)
+            )
+        }
+        prefs.edit().putString(KEY_BIOMETRIC_PROFILES, array.toString()).apply()
+    }
+
     fun disableBiometric() {
-        isBiometricEnabled = false
+        prefs.edit()
+            .putBoolean(KEY_BIOMETRIC_ENABLED, false)
+            .remove(KEY_BIOMETRIC_PROFILES)
+            .apply()
         ensureMasterConsistency()
     }
 
@@ -281,6 +355,9 @@ internal class DoubleSecurityStore(
         const val PREFS_NAME = "mediadoc_security_prefs"
         private const val KEY_ENABLED = "double_security_enabled"
         private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
+        private const val KEY_BIOMETRIC_PROFILES = "biometric_profiles"
+        private const val MAX_BIO_PROFILES = 10
+        private const val MAX_BIO_LABEL_LENGTH = 36
         private const val KEY_PASSWORD_ENABLED = "password_enabled"
         private const val KEY_PASSWORD_ALGO = "password_algo"
         private const val KEY_PASSWORD_ITERS = "password_iters"

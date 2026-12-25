@@ -139,7 +139,7 @@ internal object PlaybackDiagnostics {
     ): String {
         val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
         val sb = StringBuilder()
-        sb.appendLine("MediaDoc Player $appVersion (SDK $sdkInt)")
+        sb.appendLine("Doc luar $appVersion (SDK $sdkInt)")
         sb.appendLine("Motor selecionado: $enginePreferenceLabel")
         sb.appendLine("Decoder ativo: $activeDecoderMode")
         sb.appendLine("MIME detectado: ${detectedMime?.takeIf { it.isNotBlank() } ?: currentMimeType ?: "N/D"}")

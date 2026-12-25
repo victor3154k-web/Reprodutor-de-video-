@@ -196,7 +196,7 @@ class MainPlaybackService : Service() {
         private var activeCallbacks: SessionCallbacks? = null
 
         @Volatile
-        private var currentSanitizedTitle: String = "MediaDoc Player"
+        private var currentSanitizedTitle: String = "Doc luar"
 
         fun attachAndSync(
             context: Context,
