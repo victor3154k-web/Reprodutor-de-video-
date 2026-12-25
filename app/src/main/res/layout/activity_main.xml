@@ -1605,6 +1605,7 @@
         android:visibility="gone">
 
         <LinearLayout
+            android:id="@+id/securityLockCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_oneui_card"
@@ -1613,6 +1614,7 @@
             android:padding="24dp">
 
             <FrameLayout
+                android:id="@+id/lockHeaderIconCircle"
                 android:layout_width="64dp"
                 android:layout_height="64dp"
                 android:background="@drawable/bg_empty_icon_circle">
@@ -1630,7 +1632,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="14dp"
                 android:text="@string/double_security_title"
                 android:textColor="@color/text_primary"
                 android:textSize="22sp"
@@ -1650,129 +1652,373 @@
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/tvLockPrompt"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:gravity="center"
-                android:text="@string/security_lock_prompt_password"
-                android:textColor="@color/text_secondary"
-                android:textSize="14sp" />
-
-            <!-- Etapa Biometria -->
-            <LinearLayout
-                android:id="@+id/btnLockBiometricTrigger"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:layout_marginTop="20dp"
-                android:background="@drawable/bg_primary_button"
-                android:clickable="true"
-                android:contentDescription="@string/security_bio_trigger_button"
-                android:focusable="true"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:visibility="gone">
-
-                <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_fingerprint"
-                    android:tint="@color/text_on_accent" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:text="@string/security_bio_trigger_button"
-                    android:textColor="@color/text_on_accent"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Etapa Padrão 3×3 -->
-            <LinearLayout
-                android:id="@+id/lockPatternContainer"
-                android:layout_width="match_parent"
+            <!-- Seletor livre dos métodos ativos (exibido quando 2 ou 3 métodos estão ativos) -->
+            <HorizontalScrollView
+                android:id="@+id/lockMethodSelectorScroll"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
-                android:gravity="center_horizontal"
-                android:orientation="vertical"
-                android:visibility="gone">
-
-                <com.example.PatternLockView
-                    android:id="@+id/lockPatternView"
-                    android:layout_width="248dp"
-                    android:layout_height="248dp" />
-            </LinearLayout>
-
-            <!-- Etapa Números e letras -->
-            <LinearLayout
-                android:id="@+id/lockPasswordContainer"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:orientation="vertical"
+                android:clipToPadding="false"
+                android:scrollbars="none"
                 android:visibility="gone">
 
                 <LinearLayout
+                    android:id="@+id/lockMethodSelectorRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/tabLockBio"
+                        android:layout_width="wrap_content"
+                        android:layout_height="48dp"
+                        android:background="@drawable/bg_floating_pill"
+                        android:clickable="true"
+                        android:contentDescription="@string/security_method_bio_title"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:visibility="gone">
+
+                        <ImageView
+                            android:id="@+id/ivTabLockBio"
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_fingerprint"
+                            android:tint="@color/text_primary" />
+
+                        <TextView
+                            android:id="@+id/tvTabLockBio"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="@string/security_tab_bio"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/tabLockPattern"
+                        android:layout_width="wrap_content"
+                        android:layout_height="48dp"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_floating_pill"
+                        android:clickable="true"
+                        android:contentDescription="@string/security_method_pattern_title"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:visibility="gone">
+
+                        <ImageView
+                            android:id="@+id/ivTabLockPattern"
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_pattern"
+                            android:tint="@color/text_primary" />
+
+                        <TextView
+                            android:id="@+id/tvTabLockPattern"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="@string/security_tab_pattern"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/tabLockPassword"
+                        android:layout_width="wrap_content"
+                        android:layout_height="48dp"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_floating_pill"
+                        android:clickable="true"
+                        android:contentDescription="@string/security_method_password_title"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="14dp"
+                        android:visibility="gone">
+
+                        <ImageView
+                            android:id="@+id/ivTabLockPassword"
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_lock"
+                            android:tint="@color/text_primary" />
+
+                        <TextView
+                            android:id="@+id/tvTabLockPassword"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:text="@string/security_tab_password"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <!-- Container das entradas do método escolhido -->
+            <LinearLayout
+                android:id="@+id/lockInputsContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvLockPrompt"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center"
+                    android:text="@string/security_lock_prompt_password"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="14sp" />
+
+                <!-- Método Biometria -->
+                <LinearLayout
+                    android:id="@+id/btnLockBiometricTrigger"
                     android:layout_width="match_parent"
                     android:layout_height="52dp"
-                    android:background="@drawable/bg_search_bar"
-                    android:gravity="center_vertical"
+                    android:layout_marginTop="18dp"
+                    android:background="@drawable/bg_primary_button"
+                    android:clickable="true"
+                    android:contentDescription="@string/security_bio_trigger_button"
+                    android:focusable="true"
+                    android:gravity="center"
                     android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="4dp">
+                    android:visibility="gone">
 
-                    <EditText
-                        android:id="@+id/etLockPassword"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:background="@null"
-                        android:hint="@string/security_password_hint"
-                        android:imeOptions="actionDone"
-                        android:inputType="textPassword"
-                        android:singleLine="true"
-                        android:textColor="@color/text_primary"
-                        android:textColorHint="@color/text_tertiary"
-                        android:textSize="15sp" />
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_fingerprint"
+                        android:tint="@color/text_on_accent" />
 
-                    <ImageButton
-                        android:id="@+id/btnLockPasswordToggle"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:background="?android:attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/cd_toggle_password_visibility"
-                        android:src="@drawable/ic_info"
-                        android:tint="@color/text_secondary" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="@string/security_bio_trigger_button"
+                        android:textColor="@color/text_on_accent"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Método Padrão 3×3 -->
+                <LinearLayout
+                    android:id="@+id/lockPatternContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <com.example.PatternLockView
+                        android:id="@+id/lockPatternView"
+                        android:layout_width="248dp"
+                        android:layout_height="248dp" />
+                </LinearLayout>
+
+                <!-- Método Números e letras -->
+                <LinearLayout
+                    android:id="@+id/lockPasswordContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="52dp"
+                        android:background="@drawable/bg_search_bar"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="14dp"
+                        android:paddingEnd="4dp">
+
+                        <EditText
+                            android:id="@+id/etLockPassword"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@null"
+                            android:hint="@string/security_password_hint"
+                            android:imeOptions="actionDone"
+                            android:inputType="textPassword"
+                            android:singleLine="true"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_tertiary"
+                            android:textSize="15sp" />
+
+                        <ImageButton
+                            android:id="@+id/btnLockPasswordToggle"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:background="?android:attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/cd_toggle_password_visibility"
+                            android:src="@drawable/ic_info"
+                            android:tint="@color/text_secondary" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/btnLockUnlockPassword"
+                        android:layout_width="match_parent"
+                        android:layout_height="52dp"
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_primary_button"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:text="@string/security_confirm_button"
+                        android:textColor="@color/text_on_accent"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
                 <TextView
-                    android:id="@+id/btnLockUnlockPassword"
+                    android:id="@+id/tvLockError"
                     android:layout_width="match_parent"
-                    android:layout_height="52dp"
-                    android:layout_marginTop="14dp"
-                    android:background="@drawable/bg_primary_button"
-                    android:clickable="true"
-                    android:focusable="true"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
                     android:gravity="center"
-                    android:text="@string/security_confirm_button"
-                    android:textColor="@color/text_on_accent"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
+                    android:textColor="@color/danger_red"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/tvLockError"
+            <!-- Painel de bloqueio por tentativas erradas: cadeado com tempo ao vivo + animação de 3s aberto -->
+            <LinearLayout
+                android:id="@+id/lockoutCardContainer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:gravity="center"
-                android:textColor="@color/danger_red"
-                android:textSize="13sp"
-                android:visibility="gone" />
+                android:layout_marginTop="16dp"
+                android:background="@drawable/bg_lockout_card"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:paddingStart="20dp"
+                android:paddingTop="22dp"
+                android:paddingEnd="20dp"
+                android:paddingBottom="22dp"
+                android:visibility="gone">
+
+                <com.example.AnimatedPadlockView
+                    android:id="@+id/lockoutPadlockView"
+                    android:layout_width="112dp"
+                    android:layout_height="112dp" />
+
+                <TextView
+                    android:id="@+id/tvLockoutTimer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:fontFeatureSettings="tnum"
+                    android:textColor="@color/danger_red"
+                    android:textSize="28sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvLockoutTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:gravity="center"
+                    android:text="@string/security_lockout_card_title"
+                    android:textColor="@color/text_primary"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvLockoutSubtitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center"
+                    android:text="@string/security_lockout_card_subtitle"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <!-- Animação de carregamento após acertar a credencial -->
+            <LinearLayout
+                android:id="@+id/lockSuccessContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:paddingTop="10dp"
+                android:paddingBottom="10dp"
+                android:visibility="gone">
+
+                <FrameLayout
+                    android:layout_width="96dp"
+                    android:layout_height="96dp">
+
+                    <ProgressBar
+                        android:id="@+id/lockSuccessProgress"
+                        style="?android:attr/progressBarStyleLarge"
+                        android:layout_width="96dp"
+                        android:layout_height="96dp"
+                        android:contentDescription="@string/cd_security_loading"
+                        android:indeterminate="true"
+                        android:indeterminateTint="@color/accent_primary" />
+
+                    <FrameLayout
+                        android:id="@+id/lockSuccessIconBg"
+                        android:layout_width="56dp"
+                        android:layout_height="56dp"
+                        android:layout_gravity="center"
+                        android:background="@drawable/bg_empty_icon_circle">
+
+                        <ImageView
+                            android:id="@+id/ivLockSuccessIcon"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_unlock"
+                            android:tint="@color/accent_primary" />
+                    </FrameLayout>
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/tvLockSuccessTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:text="@string/security_success_loading_title"
+                    android:textColor="@color/text_primary"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvLockSuccessSubtitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/security_success_loading_subtitle"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
+            </LinearLayout>
 
             <TextView
                 android:layout_width="match_parent"

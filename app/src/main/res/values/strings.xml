@@ -459,4 +459,20 @@
     <string name="security_confirm_button">Desbloquear</string>
     <string name="cd_pattern_grid">Grade 3 por 3 para desenhar o padrão de desbloqueio</string>
     <string name="cd_toggle_password_visibility">Mostrar ou ocultar senha</string>
+    <string name="security_choose_method_badge">Escolha como desbloquear</string>
+    <string name="security_choose_method_sheet_subtitle">Escolha qualquer um dos métodos ativos para confirmar.</string>
+    <string name="security_tab_bio">Biometria</string>
+    <string name="security_tab_pattern">Padrão</string>
+    <string name="security_tab_password">Senha</string>
+    <string name="security_success_loading_title">Acesso confirmado</string>
+    <string name="security_success_loading_subtitle">Carregando seus vídeos…</string>
+    <string name="security_lockout_card_title">Acesso bloqueado</string>
+    <string name="security_lockout_card_subtitle">Muitas tentativas incorretas. Aguarde o cadeado liberar para tentar novamente.</string>
+    <string name="security_lockout_released_title">Cadeado aberto!</string>
+    <string name="security_lockout_released_subtitle">Você já pode tentar novamente.</string>
+    <string name="security_lockout_released_timer_format">Liberando em %1$d s</string>
+    <string name="security_wrong_with_attempts_format">%1$s • %2$d tentativa(s) restante(s).</string>
+    <string name="cd_lockout_padlock_closed">Cadeado fechado aguardando liberação</string>
+    <string name="cd_lockout_padlock_open">Cadeado aberto indicando liberação</string>
+    <string name="cd_security_loading">Carregando aplicativo após desbloqueio</string>
 </resources>

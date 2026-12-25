@@ -2,7 +2,7 @@
 
 Reprodutor de vídeo Android (Kotlin + Views/XML, compatível com **Android 7.0 / API 24+**) com estética inspirada no **Samsung One UI 6/7**, suporte a múltiplos motores de reprodução, **Multi-PiP** em segundo plano, detecção binária de vídeos por *magic bytes*, fila persistente, legendas externas e controles de mídia na notificação e na tela bloqueada.
 
-Versão atual: **`1.0.alpha.14`** (`versionCode = 14`).
+Versão atual: **`1.0.alpha.15`** (`versionCode = 15`).
 
 ---
 
@@ -44,9 +44,12 @@ Versão atual: **`1.0.alpha.14`** (`versionCode = 14`).
   - Múltiplas janelas flutuantes redimensionáveis sobre outros apps em segundo plano.
 - **Segurança dobrada (apenas na abertura do app)**:
   - Botão **“Segurança dobrada”** na faixa rápida da aba *Vídeos* e em *Configurações*.
-  - Permite combinar 1, 2 ou os 3 métodos: **Números e letras** (senha alfanumérica, mín. 4 caracteres), **Biometria** (prompt nativo do sistema) e **Padrão** (grade 3×3, mín. 4 pontos com preenchimento automático de pontos intermediários colineares).
+  - Permite ativar 1, 2 ou os 3 métodos: **Números e letras** (senha alfanumérica, mín. 4 caracteres), **Biometria** (prompt nativo do sistema) e **Padrão** (grade 3×3, mín. 4 pontos com preenchimento automático de pontos intermediários colineares).
+  - Na abertura do app (e ao confirmar identidade nas configurações), quando há mais de um método ativo, o usuário escolhe livremente **qual método ativo deseja usar** — sem exigir etapas sequenciais obrigatórias.
+  - Após acertar a credencial, exibe animação de carregamento e confirmação antes de revelar o app.
+  - Em caso de 5 tentativas incorretas consecutivas, exibe um **cadeado animado com cronômetro e anel ao vivo** (de 30s até 5 min, bloqueando troca de método durante a pausa) e, ao zerar, executa uma **animação de 3 segundos com cadeado aberto** antes de liberar nova tentativa.
   - Bloqueio exclusivo na abertura fria do app: não bloqueia novamente ao girar a tela, alternar de aplicativo ou voltar de seletores/Chrome/Configurações.
-  - Credenciais salvas apenas localmente como hash PBKDF2 com salt aleatório de 16 bytes (nunca em texto puro), comparação em tempo constante, exclusão automática do backup em nuvem/transferência (`mediadoc_security_prefs.xml`), proteção contra captura de tela (`FLAG_SECURE`) durante desbloqueio/cadastro e pausa progressiva (30s até 5 min) após 5 tentativas incorretas consecutivas.
+  - Credenciais salvas apenas localmente como hash PBKDF2 com salt aleatório de 16 bytes (nunca em texto puro), comparação em tempo constante, exclusão automática do backup em nuvem/transferência (`mediadoc_security_prefs.xml`) e proteção contra captura de tela (`FLAG_SECURE`) durante desbloqueio/cadastro.
   - Bloqueia bypass pelo botão Voltar e retém intents externas, restauração de fila e pedidos de sobreposição até o desbloqueio completo.
 
 ---

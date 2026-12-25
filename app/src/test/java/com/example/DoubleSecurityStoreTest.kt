@@ -101,14 +101,21 @@ class DoubleSecurityStoreTest {
 
     @Test
     fun `escalating lockout triggers after five failures and resets on success`() {
-        repeat(4) {
+        // 4 primeiras falhas decrementam tentativas restantes
+        assertEquals(5, store.remainingAttemptsBeforeLockout())
+        assertEquals(0L, store.recordFailedAttempt())
+        assertEquals(4, store.remainingAttemptsBeforeLockout())
+        repeat(3) {
             assertEquals(0L, store.recordFailedAttempt())
             assertEquals(0L, store.remainingLockoutMs())
         }
+        assertEquals(1, store.remainingAttemptsBeforeLockout())
 
         // 5ª falha: 30s
         assertEquals(30_000L, store.recordFailedAttempt())
         assertEquals(30_000L, store.remainingLockoutMs())
+        assertEquals(30_000L, store.lastLockoutDurationMs())
+        assertEquals(0, store.remainingAttemptsBeforeLockout())
 
         fakeNowMs += 10_000L
         assertEquals(20_000L, store.remainingLockoutMs())
@@ -116,20 +123,33 @@ class DoubleSecurityStoreTest {
         // 6ª falha: 60s
         assertEquals(60_000L, store.recordFailedAttempt())
         assertEquals(60_000L, store.remainingLockoutMs())
+        assertEquals(60_000L, store.lastLockoutDurationMs())
 
         // Sucesso zera tentativas e espera
         store.resetFailedAttempts()
         assertEquals(0, store.failedAttempts())
         assertEquals(0L, store.remainingLockoutMs())
+        assertEquals(5, store.remainingAttemptsBeforeLockout())
     }
 
     @Test
-    fun `activity main layout includes double security button and lock overlay`() {
+    fun `activity main layout includes selector, loading and live padlock views`() {
         val root = LayoutInflater.from(context).inflate(R.layout.activity_main, null, false)
         assertNotNull("Expected btnDoubleSecurity in activity_main.xml", root.findViewById<View>(R.id.btnDoubleSecurity))
         assertNotNull("Expected securityLockOverlay in activity_main.xml", root.findViewById<View>(R.id.securityLockOverlay))
         assertNotNull("Expected lockPatternView in activity_main.xml", root.findViewById<View>(R.id.lockPatternView))
         assertNotNull("Expected etLockPassword in activity_main.xml", root.findViewById<View>(R.id.etLockPassword))
         assertNotNull("Expected btnLockBiometricTrigger in activity_main.xml", root.findViewById<View>(R.id.btnLockBiometricTrigger))
+
+        // Novos componentes: seletor livre de métodos ativos, carregamento pós-acerto e cadeado animado ao vivo
+        assertNotNull("Expected lockMethodSelectorScroll", root.findViewById<View>(R.id.lockMethodSelectorScroll))
+        assertNotNull("Expected tabLockBio", root.findViewById<View>(R.id.tabLockBio))
+        assertNotNull("Expected tabLockPattern", root.findViewById<View>(R.id.tabLockPattern))
+        assertNotNull("Expected tabLockPassword", root.findViewById<View>(R.id.tabLockPassword))
+        assertNotNull("Expected lockoutCardContainer", root.findViewById<View>(R.id.lockoutCardContainer))
+        assertNotNull("Expected lockoutPadlockView", root.findViewById<AnimatedPadlockView>(R.id.lockoutPadlockView))
+        assertNotNull("Expected tvLockoutTimer", root.findViewById<View>(R.id.tvLockoutTimer))
+        assertNotNull("Expected lockSuccessContainer", root.findViewById<View>(R.id.lockSuccessContainer))
+        assertNotNull("Expected lockSuccessProgress", root.findViewById<View>(R.id.lockSuccessProgress))
     }
 }

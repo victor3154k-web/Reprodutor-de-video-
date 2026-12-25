@@ -19,6 +19,9 @@
     <color name="accent_soft">#1C1B6EF3</color>
     <color name="text_on_accent">#FFFFFFFF</color>
     <color name="danger_red">#FFD93025</color>
+    <color name="danger_soft">#1AD93025</color>
+    <color name="success_green">#FF188038</color>
+    <color name="success_soft">#1C188038</color>
 
     <!-- Dedicated dark surfaces for video player & floating PiP -->
     <color name="player_black">#FF000000</color>

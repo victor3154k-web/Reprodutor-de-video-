@@ -6,13 +6,18 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.CancellationSignal
 import android.os.CountDownTimer
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.view.animation.OvershootInterpolator
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -263,24 +268,9 @@ internal object DoubleSecurityUiHelper {
         store: DoubleSecurityStore,
         onVerified: () -> Unit
     ) {
-        val steps = store.activeSteps()
-        if (!store.isEnabled || steps.isEmpty()) {
+        val methods = store.activeSteps()
+        if (!store.isEnabled || methods.isEmpty()) {
             onVerified()
-            return
-        }
-        verifyStepSequence(activity, store, steps, 0, onVerified)
-    }
-
-    private fun verifyStepSequence(
-        activity: Activity,
-        store: DoubleSecurityStore,
-        steps: List<LockMethod>,
-        index: Int,
-        onAllVerified: () -> Unit
-    ) {
-        if (index >= steps.size) {
-            store.resetFailedAttempts()
-            onAllVerified()
             return
         }
         val lockout = store.remainingLockoutMs()
@@ -293,14 +283,58 @@ internal object DoubleSecurityUiHelper {
             ).show()
             return
         }
-        when (steps[index]) {
+        if (methods.size == 1) {
+            verifySingleMethod(activity, store, methods.first(), onVerified)
+            return
+        }
+        val sheet = OneUiBottomSheet(
+            activity,
+            activity.getString(R.string.security_verify_title),
+            activity.getString(R.string.security_choose_method_sheet_subtitle)
+        )
+        methods.forEach { method ->
+            val (titleRes, iconRes) = when (method) {
+                LockMethod.BIOMETRIC -> R.string.security_method_bio_title to R.drawable.ic_fingerprint
+                LockMethod.PATTERN -> R.string.security_method_pattern_title to R.drawable.ic_pattern
+                LockMethod.PASSWORD -> R.string.security_method_password_title to R.drawable.ic_lock
+            }
+            sheet.addOption(
+                title = activity.getString(titleRes),
+                iconRes = iconRes,
+                onClick = { verifySingleMethod(activity, store, method, onVerified) }
+            )
+        }
+        sheet.show()
+    }
+
+    private fun verifySingleMethod(
+        activity: Activity,
+        store: DoubleSecurityStore,
+        method: LockMethod,
+        onVerified: () -> Unit
+    ) {
+        val lockout = store.remainingLockoutMs()
+        if (lockout > 0L) {
+            val sec = ((lockout + 999L) / 1000L).toInt()
+            Toast.makeText(
+                activity,
+                activity.getString(R.string.security_lockout_format, sec),
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val handleVerified: () -> Unit = {
+            store.resetFailedAttempts()
+            onVerified()
+        }
+        when (method) {
             LockMethod.BIOMETRIC -> {
                 BiometricAuthHelper.authenticate(
                     activity = activity,
                     title = activity.getString(R.string.security_verify_title),
-                    subtitle = activity.getString(R.string.security_step_format, index + 1, steps.size, activity.getString(R.string.security_method_bio_title)),
+                    subtitle = activity.getString(R.string.security_method_bio_title),
                     cancelLabel = activity.getString(R.string.cancel_button),
-                    onSuccess = { verifyStepSequence(activity, store, steps, index + 1, onAllVerified) },
+                    onSuccess = handleVerified,
                     onError = { msg -> Toast.makeText(activity, msg, Toast.LENGTH_LONG).show() },
                     onCancel = {}
                 )
@@ -309,16 +343,16 @@ internal object DoubleSecurityUiHelper {
                 showPatternVerifyDialog(
                     activity = activity,
                     store = store,
-                    subtitle = activity.getString(R.string.security_step_format, index + 1, steps.size, activity.getString(R.string.security_method_pattern_title)),
-                    onVerified = { verifyStepSequence(activity, store, steps, index + 1, onAllVerified) }
+                    subtitle = activity.getString(R.string.security_method_pattern_title),
+                    onVerified = handleVerified
                 )
             }
             LockMethod.PASSWORD -> {
                 showPasswordVerifyDialog(
                     activity = activity,
                     store = store,
-                    subtitle = activity.getString(R.string.security_step_format, index + 1, steps.size, activity.getString(R.string.security_method_password_title)),
-                    onVerified = { verifyStepSequence(activity, store, steps, index + 1, onAllVerified) }
+                    subtitle = activity.getString(R.string.security_method_password_title),
+                    onVerified = handleVerified
                 )
             }
         }
@@ -672,6 +706,10 @@ internal object DoubleSecurityUiHelper {
 
     /**
      * Controlador da tela cheia de desbloqueio exibida **apenas na abertura do app**.
+     * - Permite escolher livremente qualquer método ativo (Biometria, Padrão ou Números e letras).
+     * - Exibe animação de carregamento após acertar a credencial antes de abrir o app.
+     * - Em bloqueio por tentativas erradas, mostra um cadeado com contagem ao vivo e, ao zerar,
+     *   executa animação de 3 segundos de cadeado aberto antes de liberar nova tentativa.
      */
     class SecurityLockController(
         private val activity: Activity,
@@ -680,8 +718,21 @@ internal object DoubleSecurityUiHelper {
         private val mainShell: View,
         private val onUnlocked: () -> Unit
     ) {
+        private val lockCard: View = overlayRoot.findViewById(R.id.securityLockCard)
         private val ivIcon: ImageView = overlayRoot.findViewById(R.id.ivLockMethodIcon)
-        private val tvStep: TextView = overlayRoot.findViewById(R.id.tvLockStepIndicator)
+        private val tvBadge: TextView = overlayRoot.findViewById(R.id.tvLockStepIndicator)
+        private val methodSelectorScroll: HorizontalScrollView = overlayRoot.findViewById(R.id.lockMethodSelectorScroll)
+        private val tabBio: LinearLayout = overlayRoot.findViewById(R.id.tabLockBio)
+        private val ivTabBio: ImageView = overlayRoot.findViewById(R.id.ivTabLockBio)
+        private val tvTabBio: TextView = overlayRoot.findViewById(R.id.tvTabLockBio)
+        private val tabPattern: LinearLayout = overlayRoot.findViewById(R.id.tabLockPattern)
+        private val ivTabPattern: ImageView = overlayRoot.findViewById(R.id.ivTabLockPattern)
+        private val tvTabPattern: TextView = overlayRoot.findViewById(R.id.tvTabLockPattern)
+        private val tabPassword: LinearLayout = overlayRoot.findViewById(R.id.tabLockPassword)
+        private val ivTabPassword: ImageView = overlayRoot.findViewById(R.id.ivTabLockPassword)
+        private val tvTabPassword: TextView = overlayRoot.findViewById(R.id.tvTabLockPassword)
+
+        private val inputsContainer: LinearLayout = overlayRoot.findViewById(R.id.lockInputsContainer)
         private val tvPrompt: TextView = overlayRoot.findViewById(R.id.tvLockPrompt)
         private val tvError: TextView = overlayRoot.findViewById(R.id.tvLockError)
         private val btnBio: LinearLayout = overlayRoot.findViewById(R.id.btnLockBiometricTrigger)
@@ -692,13 +743,32 @@ internal object DoubleSecurityUiHelper {
         private val btnToggleVisibility: ImageButton = overlayRoot.findViewById(R.id.btnLockPasswordToggle)
         private val btnUnlockPassword: TextView = overlayRoot.findViewById(R.id.btnLockUnlockPassword)
 
-        private var steps: List<LockMethod> = emptyList()
-        private var currentStepIndex = 0
+        private val lockoutCard: LinearLayout = overlayRoot.findViewById(R.id.lockoutCardContainer)
+        private val padlockView: AnimatedPadlockView = overlayRoot.findViewById(R.id.lockoutPadlockView)
+        private val tvLockoutTimer: TextView = overlayRoot.findViewById(R.id.tvLockoutTimer)
+        private val tvLockoutTitle: TextView = overlayRoot.findViewById(R.id.tvLockoutTitle)
+        private val tvLockoutSubtitle: TextView = overlayRoot.findViewById(R.id.tvLockoutSubtitle)
+
+        private val successContainer: LinearLayout = overlayRoot.findViewById(R.id.lockSuccessContainer)
+        private val successIconBg: FrameLayout = overlayRoot.findViewById(R.id.lockSuccessIconBg)
+        private val ivSuccessIcon: ImageView = overlayRoot.findViewById(R.id.ivLockSuccessIcon)
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private var availableMethods: List<LockMethod> = emptyList()
+        private var selectedMethod: LockMethod? = null
         private var passwordVisible = false
+        private var isSuccessAnimating = false
+        private var isOpenReleaseAnimating = false
         private var lockoutTimer: CountDownTimer? = null
+        private var openAnimTimer: CountDownTimer? = null
+        private var pendingRunnable: Runnable? = null
         private var bioSignal: CancellationSignal? = null
 
         init {
+            tabBio.setOnClickListener { selectMethod(LockMethod.BIOMETRIC, userInitiated = true) }
+            tabPattern.setOnClickListener { selectMethod(LockMethod.PATTERN, userInitiated = true) }
+            tabPassword.setOnClickListener { selectMethod(LockMethod.PASSWORD, userInitiated = true) }
+
             btnBio.setOnClickListener { triggerBiometric() }
             btnToggleVisibility.setOnClickListener {
                 passwordVisible = !passwordVisible
@@ -718,17 +788,34 @@ internal object DoubleSecurityUiHelper {
         }
 
         fun show() {
-            steps = store.activeSteps()
-            if (!store.isEnabled || steps.isEmpty()) {
+            availableMethods = store.activeSteps()
+            if (!store.isEnabled || availableMethods.isEmpty()) {
                 completeUnlock()
                 return
             }
-            currentStepIndex = 0
+            isSuccessAnimating = false
+            isOpenReleaseAnimating = false
+            overlayRoot.alpha = 1f
             overlayRoot.visibility = View.VISIBLE
             mainShell.visibility = View.INVISIBLE
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            renderCurrentStep()
-            checkAndStartLockoutCountdown()
+
+            successContainer.visibility = View.GONE
+            lockoutCard.visibility = View.GONE
+            inputsContainer.visibility = View.VISIBLE
+
+            configureMethodSelector()
+            val initialMethod = availableMethods.first()
+            selectedMethod = initialMethod
+            updateMethodSelectorStyles()
+
+            val remaining = store.remainingLockoutMs()
+            if (remaining > 0L) {
+                renderMethodInputs(initialMethod, autoTriggerBiometric = false)
+                startLockoutCountdown(remaining, shake = false)
+            } else {
+                renderMethodInputs(initialMethod, autoTriggerBiometric = true)
+            }
         }
 
         fun isShowing(): Boolean = overlayRoot.visibility == View.VISIBLE
@@ -736,56 +823,120 @@ internal object DoubleSecurityUiHelper {
         fun cancelTimers() {
             lockoutTimer?.cancel()
             lockoutTimer = null
+            openAnimTimer?.cancel()
+            openAnimTimer = null
+            pendingRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingRunnable = null
+            padlockView.cancelAnimations()
             bioSignal?.cancel()
             bioSignal = null
+            overlayRoot.animate().cancel()
+            lockCard.animate().cancel()
+            successIconBg.animate().cancel()
         }
 
-        private fun renderCurrentStep() {
-            val method = steps.getOrNull(currentStepIndex) ?: return completeUnlock()
-            tvError.visibility = View.GONE
-            val methodLabel = when (method) {
-                LockMethod.BIOMETRIC -> activity.getString(R.string.security_method_bio_title)
-                LockMethod.PATTERN -> activity.getString(R.string.security_method_pattern_title)
-                LockMethod.PASSWORD -> activity.getString(R.string.security_method_password_title)
-            }
-            tvStep.text = activity.getString(
-                R.string.security_step_format,
-                currentStepIndex + 1,
-                steps.size,
-                methodLabel
-            )
+        private fun configureMethodSelector() {
+            val showSelector = availableMethods.size > 1
+            methodSelectorScroll.visibility = if (showSelector) View.VISIBLE else View.GONE
+            tabBio.visibility = if (LockMethod.BIOMETRIC in availableMethods) View.VISIBLE else View.GONE
+            tabPattern.visibility = if (LockMethod.PATTERN in availableMethods) View.VISIBLE else View.GONE
+            tabPassword.visibility = if (LockMethod.PASSWORD in availableMethods) View.VISIBLE else View.GONE
 
+            tvBadge.text = if (showSelector) {
+                activity.getString(R.string.security_choose_method_badge)
+            } else {
+                methodLabel(availableMethods.first())
+            }
+        }
+
+        private fun selectMethod(method: LockMethod, userInitiated: Boolean) {
+            if (method !in availableMethods) return
+            if (isSuccessAnimating || isOpenReleaseAnimating) return
+            if (store.remainingLockoutMs() > 0L) return
+            if (userInitiated && selectedMethod == method) return
+
+            bioSignal?.cancel()
+            bioSignal = null
+            selectedMethod = method
+            updateMethodSelectorStyles()
+            tvError.visibility = View.GONE
+            renderMethodInputs(method, autoTriggerBiometric = (method == LockMethod.BIOMETRIC))
+        }
+
+        private fun updateMethodSelectorStyles() {
+            val accent = ContextCompat.getColor(activity, R.color.accent_primary)
+            val normal = ContextCompat.getColor(activity, R.color.text_primary)
+
+            applyTabStyle(tabBio, ivTabBio, tvTabBio, selectedMethod == LockMethod.BIOMETRIC, accent, normal)
+            applyTabStyle(tabPattern, ivTabPattern, tvTabPattern, selectedMethod == LockMethod.PATTERN, accent, normal)
+            applyTabStyle(tabPassword, ivTabPassword, tvTabPassword, selectedMethod == LockMethod.PASSWORD, accent, normal)
+        }
+
+        private fun applyTabStyle(
+            tab: LinearLayout,
+            icon: ImageView,
+            label: TextView,
+            active: Boolean,
+            accent: Int,
+            normal: Int
+        ) {
+            tab.setBackgroundResource(if (active) R.drawable.bg_control_pill_active else R.drawable.bg_floating_pill)
+            icon.setColorFilter(if (active) accent else normal)
+            label.setTextColor(if (active) accent else normal)
+        }
+
+        private fun renderMethodInputs(method: LockMethod, autoTriggerBiometric: Boolean) {
             btnBio.visibility = View.GONE
             patternContainer.visibility = View.GONE
             passwordContainer.visibility = View.GONE
+            tvError.visibility = View.GONE
 
-            when (method) {
+            val targetView: View = when (method) {
                 LockMethod.BIOMETRIC -> {
                     ivIcon.setImageResource(R.drawable.ic_fingerprint)
                     tvPrompt.setText(R.string.security_lock_prompt_bio)
-                    btnBio.visibility = View.VISIBLE
-                    if (store.remainingLockoutMs() == 0L) {
-                        triggerBiometric()
-                    }
+                    btnBio
                 }
                 LockMethod.PATTERN -> {
                     ivIcon.setImageResource(R.drawable.ic_pattern)
                     tvPrompt.setText(R.string.security_lock_prompt_pattern)
-                    patternContainer.visibility = View.VISIBLE
                     patternView.clearPattern()
+                    patternContainer
                 }
                 LockMethod.PASSWORD -> {
                     ivIcon.setImageResource(R.drawable.ic_lock)
                     tvPrompt.setText(R.string.security_lock_prompt_password)
-                    passwordContainer.visibility = View.VISIBLE
                     etPassword.setText("")
+                    passwordContainer
                 }
+            }
+            targetView.visibility = View.VISIBLE
+            targetView.alpha = 0f
+            targetView.translationY = 14f
+            targetView.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(200L)
+                .start()
+
+            if (method == LockMethod.BIOMETRIC && autoTriggerBiometric && store.remainingLockoutMs() == 0L) {
+                triggerBiometric()
+            }
+        }
+
+        private fun methodLabel(method: LockMethod): String {
+            return when (method) {
+                LockMethod.BIOMETRIC -> activity.getString(R.string.security_method_bio_title)
+                LockMethod.PATTERN -> activity.getString(R.string.security_method_pattern_title)
+                LockMethod.PASSWORD -> activity.getString(R.string.security_method_password_title)
             }
         }
 
         private fun triggerBiometric() {
-            if (store.remainingLockoutMs() > 0L) {
-                checkAndStartLockoutCountdown()
+            if (isSuccessAnimating || isOpenReleaseAnimating) return
+            val remaining = store.remainingLockoutMs()
+            if (remaining > 0L) {
+                startLockoutCountdown(remaining, shake = true)
                 return
             }
             bioSignal?.cancel()
@@ -794,20 +945,22 @@ internal object DoubleSecurityUiHelper {
                 title = activity.getString(R.string.double_security_title),
                 subtitle = activity.getString(R.string.security_bio_prompt_subtitle),
                 cancelLabel = activity.getString(R.string.security_bio_retry_later),
-                onSuccess = { advanceStep() },
+                onSuccess = { playSuccessLoadingThenUnlock() },
                 onError = { msg -> showError(msg) },
                 onCancel = { showError(activity.getString(R.string.security_bio_canceled)) }
             )
         }
 
         private fun verifyPatternInput(drawn: List<Int>) {
-            if (store.remainingLockoutMs() > 0L) {
-                checkAndStartLockoutCountdown()
+            if (isSuccessAnimating || isOpenReleaseAnimating) return
+            val remaining = store.remainingLockoutMs()
+            if (remaining > 0L) {
                 patternView.showError()
+                startLockoutCountdown(remaining, shake = true)
                 return
             }
             if (store.verifyPattern(drawn)) {
-                advanceStep()
+                playSuccessLoadingThenUnlock()
             } else {
                 patternView.showError()
                 handleWrongAttempt(R.string.security_wrong_pattern)
@@ -815,14 +968,16 @@ internal object DoubleSecurityUiHelper {
         }
 
         private fun verifyPasswordInput() {
-            if (store.remainingLockoutMs() > 0L) {
-                checkAndStartLockoutCountdown()
+            if (isSuccessAnimating || isOpenReleaseAnimating) return
+            val remaining = store.remainingLockoutMs()
+            if (remaining > 0L) {
+                startLockoutCountdown(remaining, shake = true)
                 return
             }
             val candidate = etPassword.text?.toString().orEmpty()
             if (store.verifyPassword(candidate)) {
                 etPassword.setText("")
-                advanceStep()
+                playSuccessLoadingThenUnlock()
             } else {
                 etPassword.setText("")
                 handleWrongAttempt(R.string.security_wrong_password)
@@ -832,41 +987,201 @@ internal object DoubleSecurityUiHelper {
         private fun handleWrongAttempt(defaultMsgRes: Int) {
             val waitMs = store.recordFailedAttempt()
             if (waitMs > 0L) {
-                checkAndStartLockoutCountdown()
+                startLockoutCountdown(waitMs, shake = true)
             } else {
-                showError(activity.getString(defaultMsgRes))
+                val baseMsg = activity.getString(defaultMsgRes)
+                val left = store.remainingAttemptsBeforeLockout()
+                val text = if (left in 1 until DoubleSecurityStore.MAX_ATTEMPTS_BEFORE_LOCKOUT) {
+                    activity.getString(R.string.security_wrong_with_attempts_format, baseMsg, left)
+                } else {
+                    baseMsg
+                }
+                showError(text)
+                shakeView(inputsContainer)
             }
         }
 
-        private fun checkAndStartLockoutCountdown() {
-            val remaining = store.remainingLockoutMs()
+        private fun startLockoutCountdown(remainingMs: Long, shake: Boolean) {
             lockoutTimer?.cancel()
-            if (remaining <= 0L) {
-                setInputsEnabled(true)
-                return
-            }
-            setInputsEnabled(false)
-            lockoutTimer = object : CountDownTimer(remaining, 1_000L) {
+            openAnimTimer?.cancel()
+            bioSignal?.cancel()
+            bioSignal = null
+            padlockView.cancelAnimations()
+            isOpenReleaseAnimating = false
+
+            val totalMs = store.lastLockoutDurationMs().coerceAtLeast(remainingMs).coerceAtLeast(1_000L)
+            setControlsEnabled(false)
+            inputsContainer.visibility = View.GONE
+            successContainer.visibility = View.GONE
+            lockoutCard.visibility = View.VISIBLE
+
+            ivIcon.setImageResource(R.drawable.ic_lock)
+            tvLockoutTimer.setTextColor(ContextCompat.getColor(activity, R.color.danger_red))
+            tvLockoutTitle.setText(R.string.security_lockout_card_title)
+            tvLockoutSubtitle.setText(R.string.security_lockout_card_subtitle)
+
+            tvLockoutTimer.text = formatClock(remainingMs)
+            padlockView.showLockedCountdown(remainingMs.toFloat() / totalMs.toFloat())
+            if (shake) shakeView(lockoutCard)
+
+            lockoutTimer = object : CountDownTimer(remainingMs, LOCKOUT_TICK_MS) {
                 override fun onTick(millisUntilFinished: Long) {
-                    val sec = ((millisUntilFinished + 999L) / 1000L).toInt()
-                    showError(activity.getString(R.string.security_lockout_format, sec))
+                    val ratio = millisUntilFinished.toFloat() / totalMs.toFloat()
+                    padlockView.showLockedCountdown(ratio)
+                    tvLockoutTimer.text = formatClock(millisUntilFinished)
                 }
 
                 override fun onFinish() {
-                    setInputsEnabled(true)
-                    tvError.visibility = View.GONE
+                    padlockView.showLockedCountdown(0f)
+                    tvLockoutTimer.text = formatClock(0L)
+                    playLockoutReleasedOpenAnimation()
                 }
             }.start()
         }
 
-        private fun setInputsEnabled(enabled: Boolean) {
+        /**
+         * Quando o tempo de bloqueio chega a 0, exibe o cadeado abrindo por 3 segundos
+         * com halo verde pulsante e contagem regressiva de liberação antes de reabilitar os inputs.
+         */
+        private fun playLockoutReleasedOpenAnimation() {
+            openAnimTimer?.cancel()
+            isOpenReleaseAnimating = true
+
+            val duration = AnimatedPadlockView.UNLOCK_ANIM_DURATION_MS
+            tvLockoutTitle.setText(R.string.security_lockout_released_title)
+            tvLockoutSubtitle.setText(R.string.security_lockout_released_subtitle)
+            tvLockoutTimer.setTextColor(ContextCompat.getColor(activity, R.color.success_green))
+            tvLockoutTimer.text = activity.getString(R.string.security_lockout_released_timer_format, 3)
+
+            ivIcon.setImageResource(R.drawable.ic_unlock)
+            padlockView.startOpenAnimation(duration)
+
+            openAnimTimer = object : CountDownTimer(duration, 50L) {
+                override fun onTick(millisUntilFinished: Long) {
+                    val elapsedFraction = 1f - (millisUntilFinished.toFloat() / duration.toFloat())
+                    padlockView.updateOpenProgress(elapsedFraction)
+                    val sec = ((millisUntilFinished + 999L) / 1000L).toInt().coerceIn(1, 3)
+                    tvLockoutTimer.text = activity.getString(R.string.security_lockout_released_timer_format, sec)
+                }
+
+                override fun onFinish() {
+                    padlockView.updateOpenProgress(1f)
+                    isOpenReleaseAnimating = false
+                    padlockView.cancelAnimations()
+                    lockoutCard.visibility = View.GONE
+                    inputsContainer.visibility = View.VISIBLE
+                    setControlsEnabled(true)
+                    tvError.visibility = View.GONE
+                    val method = selectedMethod ?: availableMethods.firstOrNull() ?: return
+                    renderMethodInputs(method, autoTriggerBiometric = false)
+                }
+            }.start()
+        }
+
+        /**
+         * Após acertar qualquer método ativo, mostra uma animação clara de carregamento
+         * antes de liberar o aplicativo.
+         */
+        private fun playSuccessLoadingThenUnlock() {
+            if (isSuccessAnimating) return
+            isSuccessAnimating = true
+            store.resetFailedAttempts()
+            cancelTimers()
+
+            setControlsEnabled(false)
+            methodSelectorScroll.visibility = View.GONE
+            inputsContainer.visibility = View.GONE
+            lockoutCard.visibility = View.GONE
+            tvError.visibility = View.GONE
+
+            ivIcon.setImageResource(R.drawable.ic_unlock)
+            ivSuccessIcon.setImageResource(R.drawable.ic_unlock)
+            ivSuccessIcon.setColorFilter(ContextCompat.getColor(activity, R.color.accent_primary))
+            successIconBg.scaleX = 0.72f
+            successIconBg.scaleY = 0.72f
+
+            successContainer.alpha = 0f
+            successContainer.visibility = View.VISIBLE
+            successContainer.animate()
+                .alpha(1f)
+                .setDuration(220L)
+                .start()
+            successIconBg.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(420L)
+                .setInterpolator(OvershootInterpolator(1.3f))
+                .start()
+
+            // Troca suave para check verde na metade do carregamento
+            val checkRunnable = Runnable {
+                if (!isSuccessAnimating) return@Runnable
+                ivSuccessIcon.setImageResource(R.drawable.ic_check)
+                ivSuccessIcon.setColorFilter(ContextCompat.getColor(activity, R.color.success_green))
+                successIconBg.animate()
+                    .scaleX(1.08f)
+                    .scaleY(1.08f)
+                    .setDuration(180L)
+                    .withEndAction {
+                        successIconBg.animate().scaleX(1f).scaleY(1f).setDuration(150L).start()
+                    }
+                    .start()
+
+                val finishRunnable = Runnable {
+                    if (!isSuccessAnimating) return@Runnable
+                    overlayRoot.animate()
+                        .alpha(0f)
+                        .setDuration(200L)
+                        .withEndAction { completeUnlock() }
+                        .start()
+                }
+                pendingRunnable = finishRunnable
+                mainHandler.postDelayed(finishRunnable, SUCCESS_FINISH_DELAY_MS)
+            }
+            pendingRunnable = checkRunnable
+            mainHandler.postDelayed(checkRunnable, SUCCESS_CHECK_DELAY_MS)
+        }
+
+        private fun setControlsEnabled(enabled: Boolean) {
+            val alpha = if (enabled) 1f else 0.45f
+            tabBio.isEnabled = enabled
+            tabBio.alpha = alpha
+            tabPattern.isEnabled = enabled
+            tabPattern.alpha = alpha
+            tabPassword.isEnabled = enabled
+            tabPassword.alpha = alpha
             btnBio.isEnabled = enabled
-            btnBio.alpha = if (enabled) 1f else 0.45f
+            btnBio.alpha = alpha
             patternView.isEnabled = enabled
-            patternView.alpha = if (enabled) 1f else 0.45f
+            patternView.alpha = alpha
             etPassword.isEnabled = enabled
             btnUnlockPassword.isEnabled = enabled
-            btnUnlockPassword.alpha = if (enabled) 1f else 0.45f
+            btnUnlockPassword.alpha = alpha
+        }
+
+        private fun shakeView(view: View) {
+            val d = activity.resources.displayMetrics.density
+            view.animate().cancel()
+            view.translationX = 0f
+            view.animate()
+                .translationX(10f * d)
+                .setDuration(55L)
+                .withEndAction {
+                    view.animate()
+                        .translationX(-10f * d)
+                        .setDuration(55L)
+                        .withEndAction {
+                            view.animate()
+                                .translationX(6f * d)
+                                .setDuration(50L)
+                                .withEndAction {
+                                    view.animate().translationX(0f).setDuration(50L).start()
+                                }
+                                .start()
+                        }
+                        .start()
+                }
+                .start()
         }
 
         private fun showError(msg: String) {
@@ -874,22 +1189,28 @@ internal object DoubleSecurityUiHelper {
             tvError.visibility = View.VISIBLE
         }
 
-        private fun advanceStep() {
-            currentStepIndex++
-            if (currentStepIndex >= steps.size) {
-                store.resetFailedAttempts()
-                completeUnlock()
-            } else {
-                renderCurrentStep()
-            }
+        private fun formatClock(ms: Long): String {
+            val totalSeconds = ((ms + 999L) / 1000L).coerceAtLeast(0L)
+            val minutes = totalSeconds / 60L
+            val seconds = totalSeconds % 60L
+            return String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
         }
 
         private fun completeUnlock() {
             cancelTimers()
+            isSuccessAnimating = false
+            isOpenReleaseAnimating = false
+            overlayRoot.alpha = 1f
             overlayRoot.visibility = View.GONE
             mainShell.visibility = View.VISIBLE
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             onUnlocked()
+        }
+
+        companion object {
+            private const val LOCKOUT_TICK_MS = 100L
+            private const val SUCCESS_CHECK_DELAY_MS = 520L
+            private const val SUCCESS_FINISH_DELAY_MS = 460L
         }
     }
 }

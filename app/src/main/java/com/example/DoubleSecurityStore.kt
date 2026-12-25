@@ -181,6 +181,15 @@ internal class DoubleSecurityStore(
 
     fun failedAttempts(): Int = prefs.getInt(KEY_FAILED_ATTEMPTS, 0)
 
+    fun lastLockoutDurationMs(): Long {
+        val saved = prefs.getLong(KEY_LOCKOUT_DURATION_MS, 0L)
+        return if (saved > 0L) saved else BASE_LOCKOUT_MS
+    }
+
+    fun remainingAttemptsBeforeLockout(): Int {
+        return (MAX_ATTEMPTS_BEFORE_LOCKOUT - failedAttempts()).coerceAtLeast(0)
+    }
+
     /**
      * Registra uma tentativa incorreta e aplica espera progressiva a partir de 5 erros seguidos.
      * Retorna os milissegundos de bloqueio aplicados (0 se ainda não bloqueou).
@@ -195,6 +204,7 @@ internal class DoubleSecurityStore(
         val editor = prefs.edit().putInt(KEY_FAILED_ATTEMPTS, attempts)
         if (lockoutMs > 0L) {
             editor.putLong(KEY_LOCKOUT_UNTIL_MS, nowMs() + lockoutMs)
+            editor.putLong(KEY_LOCKOUT_DURATION_MS, lockoutMs)
         }
         editor.apply()
         return lockoutMs
@@ -204,6 +214,7 @@ internal class DoubleSecurityStore(
         prefs.edit()
             .putInt(KEY_FAILED_ATTEMPTS, 0)
             .remove(KEY_LOCKOUT_UNTIL_MS)
+            .remove(KEY_LOCKOUT_DURATION_MS)
             .apply()
     }
 
@@ -282,6 +293,7 @@ internal class DoubleSecurityStore(
         private const val KEY_PATTERN_HASH = "pattern_hash"
         private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
         private const val KEY_LOCKOUT_UNTIL_MS = "lockout_until_ms"
+        private const val KEY_LOCKOUT_DURATION_MS = "lockout_duration_ms"
 
         private const val ALGO_PRIMARY = "PBKDF2WithHmacSHA256"
         private const val ALGO_FALLBACK = "PBKDF2WithHmacSHA1"

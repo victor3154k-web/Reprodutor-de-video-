@@ -18,6 +18,9 @@
     <color name="accent_soft">#2B4D8DFF</color>
     <color name="text_on_accent">#FF051329</color>
     <color name="danger_red">#FFFF6B63</color>
+    <color name="danger_soft">#29FF6B63</color>
+    <color name="success_green">#FF4ADE80</color>
+    <color name="success_soft">#264ADE80</color>
 
     <color name="thumb_placeholder_bg">#FF23252C</color>
     <color name="thumb_selected_overlay">#4D4D8DFF</color>
